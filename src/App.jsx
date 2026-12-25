@@ -5,7 +5,10 @@ import {
   addDoc,
   getDocs,
   query,
-  orderBy
+  orderBy,
+  doc,
+  updateDoc,
+  deleteDoc
 } from "firebase/firestore";
 import { auth, googleProvider, db } from "./firebase";
 
@@ -113,6 +116,13 @@ function App() {
   const [expAmount, setExpAmount] = useState("");
   const [expPaidBy, setExpPaidBy] = useState("");
 
+  // Trip Head controls state
+  const [newMemberName, setNewMemberName] = useState("");
+  const [editingExpenseId, setEditingExpenseId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editPaidBy, setEditPaidBy] = useState("");
+
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -147,7 +157,7 @@ function App() {
     try {
       const q = query(collection(db, "trips"), orderBy("createdAt", "desc"));
       const snapshot = await getDocs(q);
-      const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       setTrips(data);
     } catch (err) {
       setStatus("Could not load trips: " + err.message);
@@ -161,7 +171,7 @@ function App() {
         orderBy("createdAt", "desc")
       );
       const snapshot = await getDocs(q);
-      const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       setExpenses(data);
     } catch (err) {
       setStatus("Could not load expenses: " + err.message);
@@ -171,8 +181,19 @@ function App() {
   const openTrip = (trip) => {
     setSelectedTrip(trip);
     setExpPaidBy(trip.members?.[0] || "");
+    setEditingExpenseId(null);
+    setNewMemberName("");
     setStatus("");
     loadExpenses(trip.id);
+  };
+
+  const syncSelectedTrip = (updatedFields) => {
+    setSelectedTrip((prev) => (prev ? { ...prev, ...updatedFields } : prev));
+    setTrips((prev) =>
+      prev.map((t) =>
+        t.id === selectedTrip.id ? { ...t, ...updatedFields } : t
+      )
+    );
   };
 
   const handleCreateTrip = async (e) => {
@@ -186,14 +207,16 @@ function App() {
         .map((m) => m.trim())
         .filter(Boolean);
 
-      const allMembers = [user.displayName || user.email, ...extraMembers];
+      const headName = user.displayName || user.email;
+      const allMembers = Array.from(new Set([headName, ...extraMembers]));
 
       await addDoc(collection(db, "trips"), {
         name: tripName.trim(),
         currency: tripCurrency,
         tripHeadEmail: user.email,
-        tripHeadName: user.displayName || user.email,
+        tripHeadName: headName,
         members: allMembers,
+        isLocked: false,
         createdAt: new Date().toISOString()
       });
 
@@ -210,6 +233,8 @@ function App() {
 
   const handleAddExpense = async (e) => {
     e.preventDefault();
+    if (selectedTrip?.isLocked) return;
+
     const numericAmount = parseFloat(expAmount);
     if (!expTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
 
@@ -236,6 +261,8 @@ function App() {
   };
 
   const handleSettleUp = async (settlement) => {
+    if (selectedTrip?.isLocked) return;
+
     const activeCurrency = selectedTrip?.currency || "INR";
     try {
       await addDoc(collection(db, "trips", selectedTrip.id, "expenses"), {
@@ -253,6 +280,173 @@ function App() {
       loadExpenses(selectedTrip.id);
     } catch (err) {
       setStatus("Error settling up: " + err.message);
+    }
+  };
+
+  // --- Trip Head Controls ---
+
+  const isTripHead = Boolean(
+    user && selectedTrip && user.email === selectedTrip.tripHeadEmail
+  );
+  const isLocked = Boolean(selectedTrip?.isLocked);
+
+  const handleToggleLock = async () => {
+    if (!isTripHead) return;
+    const nextLocked = !isLocked;
+
+    setLoading(true);
+    try {
+      await updateDoc(doc(db, "trips", selectedTrip.id), {
+        isLocked: nextLocked
+      });
+      syncSelectedTrip({ isLocked: nextLocked });
+      if (nextLocked) setEditingExpenseId(null);
+      setStatus(
+        nextLocked
+          ? "Trip locked. No expenses or members can be changed until unlocked."
+          : "Trip unlocked. You can now edit expenses and members again."
+      );
+    } catch (err) {
+      setStatus("Error updating trip lock: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAddMember = async (e) => {
+    e.preventDefault();
+    if (!isTripHead || isLocked) return;
+
+    const trimmed = newMemberName.trim();
+    if (!trimmed) return;
+
+    const currentMembers = selectedTrip.members || [];
+    const duplicate = currentMembers.some(
+      (m) => m.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (duplicate) {
+      setStatus(`"${trimmed}" is already a member of this trip.`);
+      return;
+    }
+
+    const updatedMembers = [...currentMembers, trimmed];
+    setLoading(true);
+    try {
+      await updateDoc(doc(db, "trips", selectedTrip.id), {
+        members: updatedMembers
+      });
+      syncSelectedTrip({ members: updatedMembers });
+      setNewMemberName("");
+      setStatus(`Added ${trimmed} to the trip.`);
+    } catch (err) {
+      setStatus("Error adding member: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveMember = async (member) => {
+    if (!isTripHead || isLocked) return;
+
+    if (member === selectedTrip.tripHeadName) {
+      setStatus("The Trip Head cannot be removed from the trip.");
+      return;
+    }
+
+    const isUsedInExpenses = expenses.some(
+      (exp) =>
+        exp.paidBy === member ||
+        (Array.isArray(exp.splitAmong) && exp.splitAmong.includes(member))
+    );
+
+    if (isUsedInExpenses) {
+      setStatus(
+        `Cannot remove ${member} because they are already part of existing expenses.`
+      );
+      return;
+    }
+
+    if (!window.confirm(`Remove ${member} from this trip?`)) return;
+
+    const updatedMembers = (selectedTrip.members || []).filter(
+      (m) => m !== member
+    );
+    setLoading(true);
+    try {
+      await updateDoc(doc(db, "trips", selectedTrip.id), {
+        members: updatedMembers
+      });
+      syncSelectedTrip({ members: updatedMembers });
+      if (expPaidBy === member) {
+        setExpPaidBy(updatedMembers[0] || "");
+      }
+      setStatus(`Removed ${member} from the trip.`);
+    } catch (err) {
+      setStatus("Error removing member: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const startEditingExpense = (exp) => {
+    if (!isTripHead || isLocked) return;
+    setEditingExpenseId(exp.id);
+    setEditTitle(exp.title);
+    setEditAmount(String(exp.amount));
+    setEditPaidBy(exp.paidBy);
+    setStatus("");
+  };
+
+  const cancelEditingExpense = () => {
+    setEditingExpenseId(null);
+    setEditTitle("");
+    setEditAmount("");
+    setEditPaidBy("");
+  };
+
+  const handleSaveExpenseEdit = async (e, expenseId) => {
+    e.preventDefault();
+    if (!isTripHead || isLocked) return;
+
+    const numericAmount = parseFloat(editAmount);
+    if (!editTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) {
+      setStatus("Please enter a valid description and positive amount.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await updateDoc(doc(db, "trips", selectedTrip.id, "expenses", expenseId), {
+        title: editTitle.trim(),
+        amount: numericAmount,
+        paidBy: editPaidBy
+      });
+      setEditingExpenseId(null);
+      setStatus("Expense updated!");
+      loadExpenses(selectedTrip.id);
+    } catch (err) {
+      setStatus("Error updating expense: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteExpense = async (exp) => {
+    if (!isTripHead || isLocked) return;
+    if (!window.confirm(`Delete "${exp.title}"? This will recalculate all balances.`)) {
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await deleteDoc(doc(db, "trips", selectedTrip.id, "expenses", exp.id));
+      if (editingExpenseId === exp.id) setEditingExpenseId(null);
+      setStatus(`Deleted "${exp.title}".`);
+      loadExpenses(selectedTrip.id);
+    } catch (err) {
+      setStatus("Error deleting expense: " + err.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -293,6 +487,68 @@ function App() {
       fontWeight: "500",
       cursor: "pointer"
     },
+    buttonSmall: {
+      backgroundColor: "#334155",
+      color: "#f8fafc",
+      border: "1px solid #475569",
+      borderRadius: "6px",
+      padding: "5px 10px",
+      fontSize: "0.8rem",
+      fontWeight: "500",
+      cursor: "pointer"
+    },
+    buttonDangerSmall: {
+      backgroundColor: "#450a0a",
+      color: "#fca5a5",
+      border: "1px solid #7f1d1d",
+      borderRadius: "6px",
+      padding: "5px 10px",
+      fontSize: "0.8rem",
+      fontWeight: "500",
+      cursor: "pointer"
+    },
+    buttonWarning: {
+      backgroundColor: "#78350f",
+      color: "#fde68a",
+      border: "1px solid #b45309",
+      borderRadius: "8px",
+      padding: "8px 14px",
+      fontWeight: "600",
+      cursor: "pointer"
+    },
+    badgeLocked: {
+      display: "inline-block",
+      backgroundColor: "#78350f",
+      color: "#fde68a",
+      border: "1px solid #b45309",
+      borderRadius: "999px",
+      padding: "2px 10px",
+      fontSize: "0.75rem",
+      fontWeight: "600",
+      marginLeft: "8px",
+      verticalAlign: "middle"
+    },
+    memberChip: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      backgroundColor: "#0f172a",
+      border: "1px solid #334155",
+      borderRadius: "999px",
+      padding: "5px 12px",
+      fontSize: "0.85rem",
+      color: "#e2e8f0"
+    },
+    chipRemoveBtn: {
+      background: "none",
+      border: "none",
+      color: "#fca5a5",
+      cursor: "pointer",
+      fontWeight: "700",
+      padding: "0 2px",
+      fontSize: "0.95rem",
+      lineHeight: 1
+    },
     input: {
       width: "100%",
       padding: "10px 12px",
@@ -323,7 +579,9 @@ function App() {
       marginBottom: "0.6rem",
       display: "flex",
       justifyContent: "space-between",
-      alignItems: "center"
+      alignItems: "center",
+      gap: "12px",
+      flexWrap: "wrap"
     }
   };
 
@@ -450,7 +708,9 @@ function App() {
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
-                        alignItems: "center"
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "wrap"
                       }}
                     >
                       <strong style={{ fontSize: "1.1rem" }}>
@@ -458,6 +718,9 @@ function App() {
                         <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
                           ({trip.currency || "INR"})
                         </span>
+                        {trip.isLocked && (
+                          <span style={styles.badgeLocked}>Locked</span>
+                        )}
                       </strong>
                       <span style={{ fontSize: "0.8rem", color: "#34d399" }}>
                         Trip Head: {trip.tripHeadName}
@@ -473,22 +736,46 @@ function App() {
           </>
         ) : (
           <>
-            <button
-              onClick={() => {
-                setSelectedTrip(null);
-                setStatus("");
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+                gap: "10px",
+                flexWrap: "wrap"
               }}
-              style={{ ...styles.buttonSecondary, marginBottom: "1rem" }}
             >
-              ← Back to Trips
-            </button>
+              <button
+                onClick={() => {
+                  setSelectedTrip(null);
+                  setEditingExpenseId(null);
+                  setStatus("");
+                }}
+                style={styles.buttonSecondary}
+              >
+                ← Back to Trips
+              </button>
+
+              {isTripHead && (
+                <button
+                  onClick={handleToggleLock}
+                  disabled={loading}
+                  style={isLocked ? styles.buttonWarning : styles.buttonSecondary}
+                >
+                  {isLocked ? "🔓 Unlock Trip" : "🔒 Lock Trip"}
+                </button>
+              )}
+            </div>
 
             <div style={styles.card}>
               <div
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
-                  alignItems: "center"
+                  alignItems: "center",
+                  gap: "10px",
+                  flexWrap: "wrap"
                 }}
               >
                 <h2 style={{ margin: 0 }}>
@@ -496,63 +783,73 @@ function App() {
                   <span style={{ fontSize: "0.95rem", color: "#94a3b8" }}>
                     ({activeCurrency})
                   </span>
+                  {isLocked && <span style={styles.badgeLocked}>Locked</span>}
                 </h2>
                 <span style={{ color: "#34d399", fontWeight: "600" }}>
                   Total Spent: {formatMoney(totalSpent, activeCurrency)}
                 </span>
               </div>
-              <p style={{ margin: "6px 0 0", color: "#94a3b8", fontSize: "0.9rem" }}>
-                Members: {selectedTrip.members?.join(", ")}
-              </p>
-            </div>
 
-            <div style={styles.card}>
-              <h3 style={{ marginTop: 0 }}>Add an Expense</h3>
-              <form onSubmit={handleAddExpense}>
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Description
+              <p style={{ margin: "8px 0 10px", color: "#94a3b8", fontSize: "0.85rem" }}>
+                Trip Head: <strong style={{ color: "#e2e8f0" }}>{selectedTrip.tripHeadName}</strong>
+                {isTripHead && (
+                  <span style={{ color: "#34d399", marginLeft: "6px" }}>
+                    (You have admin controls)
+                  </span>
+                )}
+              </p>
+
+              {/* Member Chips */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                {selectedTrip.members?.map((member) => (
+                  <span key={member} style={styles.memberChip}>
+                    {member}
+                    {member === selectedTrip.tripHeadName && (
+                      <span style={{ fontSize: "0.7rem", color: "#34d399" }}>
+                        (Head)
+                      </span>
+                    )}
+                    {isTripHead && !isLocked && member !== selectedTrip.tripHeadName && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(member)}
+                        title={`Remove ${member}`}
+                        style={styles.chipRemoveBtn}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+
+              {/* Add Member Form (Trip Head Only) */}
+              {isTripHead && !isLocked && (
+                <form
+                  onSubmit={handleAddMember}
+                  style={{
+                    display: "flex",
+                    gap: "8px",
+                    marginTop: "14px",
+                    alignItems: "center"
+                  }}
+                >
                   <input
                     type="text"
-                    placeholder="e.g., Hotel booking, Lunch, Cab"
-                    value={expTitle}
-                    onChange={(e) => setExpTitle(e.target.value)}
-                    style={styles.input}
-                    required
+                    placeholder="Add a new member name..."
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    style={{ ...styles.input, marginTop: 0, marginBottom: 0, flex: 1 }}
                   />
-                </label>
-
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Amount ({activeCurrency})
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder="e.g., 1500"
-                    value={expAmount}
-                    onChange={(e) => setExpAmount(e.target.value)}
-                    style={styles.input}
-                    required
-                  />
-                </label>
-
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Paid By
-                  <select
-                    value={expPaidBy}
-                    onChange={(e) => setExpPaidBy(e.target.value)}
-                    style={styles.input}
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    style={styles.buttonSecondary}
                   >
-                    {selectedTrip.members?.map((member) => (
-                      <option key={member} value={member}>
-                        {member}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <button type="submit" disabled={loading} style={styles.buttonPrimary}>
-                  {loading ? "Saving..." : "Add Expense (Split Equally)"}
-                </button>
-              </form>
+                    + Add Member
+                  </button>
+                </form>
+              )}
 
               {status && (
                 <p style={{ marginTop: "12px", color: "#34d399", marginBottom: 0 }}>
@@ -560,6 +857,73 @@ function App() {
                 </p>
               )}
             </div>
+
+            {isLocked ? (
+              <div
+                style={{
+                  ...styles.card,
+                  borderColor: "#b45309",
+                  backgroundColor: "#1c1917"
+                }}
+              >
+                <strong style={{ color: "#fde68a" }}>🔒 This trip is locked</strong>
+                <p style={{ margin: "6px 0 0", color: "#cbd5e1", fontSize: "0.9rem" }}>
+                  Adding, editing, deleting expenses, and changing members are disabled.
+                  {isTripHead
+                    ? " Click 'Unlock Trip' above if you need to make changes."
+                    : ` Ask ${selectedTrip.tripHeadName} to unlock it if changes are needed.`}
+                </p>
+              </div>
+            ) : (
+              <div style={styles.card}>
+                <h3 style={{ marginTop: 0 }}>Add an Expense</h3>
+                <form onSubmit={handleAddExpense}>
+                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                    Description
+                    <input
+                      type="text"
+                      placeholder="e.g., Hotel booking, Lunch, Cab"
+                      value={expTitle}
+                      onChange={(e) => setExpTitle(e.target.value)}
+                      style={styles.input}
+                      required
+                    />
+                  </label>
+
+                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                    Amount ({activeCurrency})
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="e.g., 1500"
+                      value={expAmount}
+                      onChange={(e) => setExpAmount(e.target.value)}
+                      style={styles.input}
+                      required
+                    />
+                  </label>
+
+                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                    Paid By
+                    <select
+                      value={expPaidBy}
+                      onChange={(e) => setExpPaidBy(e.target.value)}
+                      style={styles.input}
+                    >
+                      {selectedTrip.members?.map((member) => (
+                        <option key={member} value={member}>
+                          {member}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <button type="submit" disabled={loading} style={styles.buttonPrimary}>
+                    {loading ? "Saving..." : "Add Expense (Split Equally)"}
+                  </button>
+                </form>
+              </div>
+            )}
 
             <div style={styles.card}>
               <h3 style={{ marginTop: 0 }}>Simplified Settlements</h3>
@@ -576,12 +940,14 @@ function App() {
                         {formatMoney(s.amount, activeCurrency)}
                       </span>
                     </span>
-                    <button
-                      onClick={() => handleSettleUp(s)}
-                      style={styles.buttonSecondary}
-                    >
-                      Mark Settled
-                    </button>
+                    {!isLocked && (
+                      <button
+                        onClick={() => handleSettleUp(s)}
+                        style={styles.buttonSecondary}
+                      >
+                        Mark Settled
+                      </button>
+                    )}
                   </div>
                 ))
               )}
@@ -594,19 +960,119 @@ function App() {
                   No expenses yet. Add your first expense above!
                 </p>
               ) : (
-                expenses.map((exp) => (
-                  <div key={exp.id} style={styles.rowItem}>
-                    <div>
-                      <strong>{exp.title}</strong>
-                      <div style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
-                        Paid by {exp.paidBy}
+                expenses.map((exp) =>
+                  editingExpenseId === exp.id ? (
+                    <form
+                      key={exp.id}
+                      onSubmit={(e) => handleSaveExpenseEdit(e, exp.id)}
+                      style={{
+                        backgroundColor: "#0f172a",
+                        border: "1px solid #10b981",
+                        borderRadius: "8px",
+                        padding: "1rem",
+                        marginBottom: "0.6rem"
+                      }}
+                    >
+                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
+                        Description
+                        <input
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          style={styles.input}
+                          required
+                        />
+                      </label>
+
+                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
+                        Amount ({activeCurrency})
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editAmount}
+                          onChange={(e) => setEditAmount(e.target.value)}
+                          style={styles.input}
+                          required
+                        />
+                      </label>
+
+                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
+                        Paid By
+                        <select
+                          value={editPaidBy}
+                          onChange={(e) => setEditPaidBy(e.target.value)}
+                          style={styles.input}
+                        >
+                          {selectedTrip.members?.map((member) => (
+                            <option key={member} value={member}>
+                              {member}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          style={styles.buttonPrimary}
+                        >
+                          Save Changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelEditingExpense}
+                          style={styles.buttonSecondary}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div key={exp.id} style={styles.rowItem}>
+                      <div>
+                        <strong>{exp.title}</strong>
+                        <div style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
+                          Paid by {exp.paidBy}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          flexWrap: "wrap"
+                        }}
+                      >
+                        <strong
+                          style={{ color: exp.isSettlement ? "#34d399" : "#f8fafc" }}
+                        >
+                          {formatMoney(exp.amount, activeCurrency)}
+                        </strong>
+
+                        {isTripHead && !isLocked && (
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            {!exp.isSettlement && (
+                              <button
+                                onClick={() => startEditingExpense(exp)}
+                                style={styles.buttonSmall}
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleDeleteExpense(exp)}
+                              style={styles.buttonDangerSmall}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <strong style={{ color: exp.isSettlement ? "#34d399" : "#f8fafc" }}>
-                      {formatMoney(exp.amount, activeCurrency)}
-                    </strong>
-                  </div>
-                ))
+                  )
+                )
               )}
             </div>
           </>
