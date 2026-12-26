@@ -10,9 +10,31 @@ import {
   doc,
   updateDoc,
   deleteDoc,
-  arrayUnion
+  arrayUnion,
+  onSnapshot
 } from "firebase/firestore";
 import { auth, googleProvider, db } from "./firebase";
+
+const CATEGORIES = [
+  { id: "Food", label: "Food", icon: "🍽️" },
+  { id: "Stay", label: "Stay", icon: "🏨" },
+  { id: "Transport", label: "Transport", icon: "🚕" },
+  { id: "Activities", label: "Activities", icon: "🎟️" },
+  { id: "Shopping", label: "Shopping", icon: "🛍️" },
+  { id: "Other", label: "Other", icon: "📦" }
+];
+
+function getCategoryMeta(catId) {
+  return CATEGORIES.find((c) => c.id === catId) || CATEGORIES[CATEGORIES.length - 1];
+}
+
+function escapeCsv(value) {
+  const str = String(value ?? "");
+  if (/[",\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 // Generates a 6-character uppercase join code (avoids confusing 0/O and 1/I)
 function generateJoinCode() {
@@ -110,6 +132,12 @@ function simplifyDebts(members, expenses) {
   return { balances, settlements };
 }
 
+function toggleMemberInList(list, member) {
+  return list.includes(member)
+    ? list.filter((m) => m !== member)
+    : [...list, member];
+}
+
 function App() {
   const allCurrencies = useMemo(() => getAllCurrencies(), []);
 
@@ -133,6 +161,8 @@ function App() {
   const [expTitle, setExpTitle] = useState("");
   const [expAmount, setExpAmount] = useState("");
   const [expPaidBy, setExpPaidBy] = useState("");
+  const [expCategory, setExpCategory] = useState("Food");
+  const [expSplitAmong, setExpSplitAmong] = useState([]);
 
   // Trip Head controls state
   const [newMemberName, setNewMemberName] = useState("");
@@ -140,6 +170,8 @@ function App() {
   const [editTitle, setEditTitle] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [editPaidBy, setEditPaidBy] = useState("");
+  const [editCategory, setEditCategory] = useState("Other");
+  const [editSplitAmong, setEditSplitAmong] = useState([]);
 
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
@@ -152,10 +184,66 @@ function App() {
       } else {
         setTrips([]);
         setSelectedTrip(null);
+        setExpenses([]);
       }
     });
     return () => unsubscribe();
   }, []);
+
+  // Real-time sync for the currently open trip and its expenses
+  useEffect(() => {
+    if (!selectedTrip?.id) {
+      setExpenses([]);
+      return;
+    }
+
+    const tripId = selectedTrip.id;
+
+    const unsubTrip = onSnapshot(
+      doc(db, "trips", tripId),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const liveTrip = { id: docSnap.id, ...docSnap.data() };
+          setSelectedTrip(liveTrip);
+          setTrips((prev) =>
+            prev.map((t) => (t.id === liveTrip.id ? liveTrip : t))
+          );
+        }
+      },
+      (err) => setStatus("Live trip sync error: " + err.message)
+    );
+
+    const expensesQuery = query(
+      collection(db, "trips", tripId, "expenses"),
+      orderBy("createdAt", "desc")
+    );
+
+    const unsubExpenses = onSnapshot(
+      expensesQuery,
+      (snapshot) => {
+        const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setExpenses(data);
+      },
+      (err) => setStatus("Could not sync expenses: " + err.message)
+    );
+
+    return () => {
+      unsubTrip();
+      unsubExpenses();
+    };
+  }, [selectedTrip?.id]);
+
+  // Keep Paid By and Split Among valid if members change live
+  const membersKey = selectedTrip?.members?.join("|") || "";
+  useEffect(() => {
+    if (!selectedTrip?.members) return;
+    const members = selectedTrip.members;
+    setExpPaidBy((prev) => (members.includes(prev) ? prev : members[0] || ""));
+    setExpSplitAmong((prev) => {
+      const valid = prev.filter((m) => members.includes(m));
+      return valid.length > 0 ? valid : members;
+    });
+  }, [selectedTrip?.id, membersKey]);
 
   const handleLogin = async () => {
     try {
@@ -203,20 +291,6 @@ function App() {
     }
   };
 
-  const loadExpenses = async (tripId) => {
-    try {
-      const q = query(
-        collection(db, "trips", tripId, "expenses"),
-        orderBy("createdAt", "desc")
-      );
-      const snapshot = await getDocs(q);
-      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setExpenses(data);
-    } catch (err) {
-      setStatus("Could not load expenses: " + err.message);
-    }
-  };
-
   const openTrip = (trip) => {
     let tripToOpen = trip;
 
@@ -240,19 +314,11 @@ function App() {
 
     setSelectedTrip(tripToOpen);
     setExpPaidBy(tripToOpen.members?.[0] || "");
+    setExpSplitAmong(tripToOpen.members || []);
+    setExpCategory("Food");
     setEditingExpenseId(null);
     setNewMemberName("");
     setStatus("");
-    loadExpenses(tripToOpen.id);
-  };
-
-  const syncSelectedTrip = (updatedFields) => {
-    setSelectedTrip((prev) => (prev ? { ...prev, ...updatedFields } : prev));
-    setTrips((prev) =>
-      prev.map((t) =>
-        t.id === selectedTrip.id ? { ...t, ...updatedFields } : t
-      )
-    );
   };
 
   const handleCreateTrip = async (e) => {
@@ -398,21 +464,27 @@ function App() {
     const numericAmount = parseFloat(expAmount);
     if (!expTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
 
+    if (expSplitAmong.length === 0) {
+      setStatus("Select at least one member to split this expense with.");
+      return;
+    }
+
     setLoading(true);
     try {
       await addDoc(collection(db, "trips", selectedTrip.id, "expenses"), {
         title: expTitle.trim(),
         amount: numericAmount,
+        category: expCategory,
         paidBy: expPaidBy || selectedTrip.members[0],
-        splitAmong: selectedTrip.members,
+        splitAmong: expSplitAmong,
         createdBy: user.email,
         createdAt: new Date().toISOString()
       });
 
       setExpTitle("");
       setExpAmount("");
+      setExpSplitAmong(selectedTrip.members || []);
       setStatus("Expense added!");
-      loadExpenses(selectedTrip.id);
     } catch (err) {
       setStatus("Error adding expense: " + err.message);
     } finally {
@@ -437,7 +509,6 @@ function App() {
       setStatus(
         `Settled ${formatMoney(settlement.amount, activeCurrency)} between ${settlement.from} and ${settlement.to}!`
       );
-      loadExpenses(selectedTrip.id);
     } catch (err) {
       setStatus("Error settling up: " + err.message);
     }
@@ -462,7 +533,6 @@ function App() {
       await updateDoc(doc(db, "trips", selectedTrip.id), {
         isLocked: nextLocked
       });
-      syncSelectedTrip({ isLocked: nextLocked });
       if (nextLocked) setEditingExpenseId(null);
       setStatus(
         nextLocked
@@ -498,7 +568,7 @@ function App() {
       await updateDoc(doc(db, "trips", selectedTrip.id), {
         members: updatedMembers
       });
-      syncSelectedTrip({ members: updatedMembers });
+      setExpSplitAmong((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
       setNewMemberName("");
       setStatus(`Added ${trimmed} to the trip.`);
     } catch (err) {
@@ -539,10 +609,6 @@ function App() {
       await updateDoc(doc(db, "trips", selectedTrip.id), {
         members: updatedMembers
       });
-      syncSelectedTrip({ members: updatedMembers });
-      if (expPaidBy === member) {
-        setExpPaidBy(updatedMembers[0] || "");
-      }
       setStatus(`Removed ${member} from the trip.`);
     } catch (err) {
       setStatus("Error removing member: " + err.message);
@@ -557,6 +623,12 @@ function App() {
     setEditTitle(exp.title);
     setEditAmount(String(exp.amount));
     setEditPaidBy(exp.paidBy);
+    setEditCategory(exp.category || "Other");
+    setEditSplitAmong(
+      exp.splitAmong && exp.splitAmong.length > 0
+        ? exp.splitAmong
+        : selectedTrip.members || []
+    );
     setStatus("");
   };
 
@@ -565,6 +637,8 @@ function App() {
     setEditTitle("");
     setEditAmount("");
     setEditPaidBy("");
+    setEditCategory("Other");
+    setEditSplitAmong([]);
   };
 
   const handleSaveExpenseEdit = async (e, expenseId) => {
@@ -577,16 +651,22 @@ function App() {
       return;
     }
 
+    if (editSplitAmong.length === 0) {
+      setStatus("Select at least one member to split this expense with.");
+      return;
+    }
+
     setLoading(true);
     try {
       await updateDoc(doc(db, "trips", selectedTrip.id, "expenses", expenseId), {
         title: editTitle.trim(),
         amount: numericAmount,
-        paidBy: editPaidBy
+        category: editCategory,
+        paidBy: editPaidBy,
+        splitAmong: editSplitAmong
       });
       setEditingExpenseId(null);
       setStatus("Expense updated!");
-      loadExpenses(selectedTrip.id);
     } catch (err) {
       setStatus("Error updating expense: " + err.message);
     } finally {
@@ -605,12 +685,120 @@ function App() {
       await deleteDoc(doc(db, "trips", selectedTrip.id, "expenses", exp.id));
       if (editingExpenseId === exp.id) setEditingExpenseId(null);
       setStatus(`Deleted "${exp.title}".`);
-      loadExpenses(selectedTrip.id);
     } catch (err) {
       setStatus("Error deleting expense: " + err.message);
     } finally {
       setLoading(false);
     }
+  };
+
+  const activeCurrency = selectedTrip?.currency || "INR";
+
+  const { settlements } = selectedTrip
+    ? simplifyDebts(selectedTrip.members || [], expenses)
+    : { settlements: [] };
+
+  const totalSpent = expenses
+    .filter((e) => !e.isSettlement)
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  const categoryBreakdown = useMemo(() => {
+    const totals = {};
+    expenses
+      .filter((e) => !e.isSettlement)
+      .forEach((e) => {
+        const cat = e.category || "Other";
+        totals[cat] = (totals[cat] || 0) + Number(e.amount || 0);
+      });
+
+    return Object.entries(totals)
+      .map(([id, amount]) => ({
+        ...getCategoryMeta(id),
+        amount
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [expenses]);
+
+  const handleCopyWhatsAppSummary = async () => {
+    if (!selectedTrip) return;
+
+    const lines = [
+      `✈️ *${selectedTrip.name}* — Expense Summary (${activeCurrency})`,
+      `💰 Total Spent: *${formatMoney(totalSpent, activeCurrency)}*`,
+      `👥 Members: ${(selectedTrip.members || []).join(", ")}`
+    ];
+
+    if (categoryBreakdown.length > 0) {
+      lines.push("", "📊 *By Category:*");
+      categoryBreakdown.forEach((cat) => {
+        lines.push(`• ${cat.icon} ${cat.label}: ${formatMoney(cat.amount, activeCurrency)}`);
+      });
+    }
+
+    lines.push("", "💸 *Who Pays Whom:*");
+    if (settlements.length === 0) {
+      lines.push("✅ Everyone is settled up!");
+    } else {
+      settlements.forEach((s) => {
+        lines.push(
+          `• ${s.from} → ${s.to}: *${formatMoney(s.amount, activeCurrency)}*`
+        );
+      });
+    }
+
+    lines.push("", `Tracked on SettleGraph (${window.location.origin})`);
+
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setStatus("WhatsApp summary copied! Paste it into your group chat.");
+    } catch {
+      setStatus("Could not copy automatically. Check clipboard permissions.");
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (!selectedTrip) return;
+
+    const headers = [
+      "Date",
+      "Title",
+      "Category",
+      "Type",
+      "Paid By",
+      "Split Among",
+      "Amount",
+      "Currency"
+    ];
+
+    const rows = expenses.map((exp) => [
+      exp.createdAt ? new Date(exp.createdAt).toLocaleString() : "",
+      exp.title || "",
+      exp.isSettlement ? "Settlement" : exp.category || "Other",
+      exp.isSettlement ? "Settlement" : "Expense",
+      exp.paidBy || "",
+      (exp.splitAmong || selectedTrip.members || []).join("; "),
+      Number(exp.amount || 0).toFixed(2),
+      activeCurrency
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map((row) => row.map(escapeCsv).join(","))
+      .join("\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeName = (selectedTrip.name || "trip")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    link.href = url;
+    link.download = `settlegraph-${safeName || "trip"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setStatus("CSV downloaded!");
   };
 
   const styles = {
@@ -691,6 +879,49 @@ function App() {
       marginLeft: "8px",
       verticalAlign: "middle"
     },
+    badgeLive: {
+      display: "inline-block",
+      backgroundColor: "#064e3b",
+      color: "#6ee7b7",
+      border: "1px solid #059669",
+      borderRadius: "999px",
+      padding: "2px 9px",
+      fontSize: "0.72rem",
+      fontWeight: "600",
+      marginLeft: "8px",
+      verticalAlign: "middle"
+    },
+    badgeCategory: {
+      display: "inline-block",
+      backgroundColor: "#1e293b",
+      color: "#cbd5e1",
+      border: "1px solid #334155",
+      borderRadius: "999px",
+      padding: "2px 8px",
+      fontSize: "0.72rem",
+      marginLeft: "8px",
+      verticalAlign: "middle"
+    },
+    splitPillActive: {
+      backgroundColor: "#064e3b",
+      color: "#a7f3d0",
+      border: "1px solid #10b981",
+      borderRadius: "999px",
+      padding: "5px 12px",
+      fontSize: "0.82rem",
+      fontWeight: "600",
+      cursor: "pointer"
+    },
+    splitPillInactive: {
+      backgroundColor: "#0f172a",
+      color: "#64748b",
+      border: "1px solid #334155",
+      borderRadius: "999px",
+      padding: "5px 12px",
+      fontSize: "0.82rem",
+      fontWeight: "500",
+      cursor: "pointer"
+    },
     joinCodeBox: {
       display: "flex",
       justifyContent: "space-between",
@@ -761,15 +992,10 @@ function App() {
     }
   };
 
-  const activeCurrency = selectedTrip?.currency || "INR";
-
-  const { settlements } = selectedTrip
-    ? simplifyDebts(selectedTrip.members || [], expenses)
-    : { settlements: [] };
-
-  const totalSpent = expenses
-    .filter((e) => !e.isSettlement)
-    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const parsedAddAmount = parseFloat(expAmount);
+  const allMembersSelected =
+    selectedTrip?.members &&
+    expSplitAmong.length === selectedTrip.members.length;
 
   return (
     <div style={styles.page}>
@@ -1002,6 +1228,7 @@ function App() {
                   <span style={{ fontSize: "0.95rem", color: "#94a3b8" }}>
                     ({activeCurrency})
                   </span>
+                  <span style={styles.badgeLive}>● Live</span>
                   {isLocked && <span style={styles.badgeLocked}>Locked</span>}
                 </h2>
                 <span style={{ color: "#34d399", fontWeight: "600" }}>
@@ -1151,18 +1378,41 @@ function App() {
                     />
                   </label>
 
-                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                    Amount ({activeCurrency})
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="e.g., 1500"
-                      value={expAmount}
-                      onChange={(e) => setExpAmount(e.target.value)}
-                      style={styles.input}
-                      required
-                    />
-                  </label>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                      gap: "12px"
+                    }}
+                  >
+                    <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                      Amount ({activeCurrency})
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="e.g., 1500"
+                        value={expAmount}
+                        onChange={(e) => setExpAmount(e.target.value)}
+                        style={styles.input}
+                        required
+                      />
+                    </label>
+
+                    <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                      Category
+                      <select
+                        value={expCategory}
+                        onChange={(e) => setExpCategory(e.target.value)}
+                        style={styles.input}
+                      >
+                        {CATEGORIES.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.icon} {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
                   <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
                     Paid By
@@ -1179,15 +1429,165 @@ function App() {
                     </select>
                   </label>
 
-                  <button type="submit" disabled={loading} style={styles.buttonPrimary}>
-                    {loading ? "Saving..." : "Add Expense (Split Equally)"}
+                  {/* Custom Split Selector */}
+                  <div style={{ marginBottom: "16px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: "8px"
+                      }}
+                    >
+                      <span style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                        Split Among ({expSplitAmong.length}/{selectedTrip.members?.length || 0})
+                      </span>
+                      {!allMembersSelected && (
+                        <button
+                          type="button"
+                          onClick={() => setExpSplitAmong(selectedTrip.members || [])}
+                          style={styles.buttonSmall}
+                        >
+                          Select All
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                      {selectedTrip.members?.map((member) => {
+                        const active = expSplitAmong.includes(member);
+                        return (
+                          <button
+                            key={member}
+                            type="button"
+                            onClick={() =>
+                              setExpSplitAmong((prev) =>
+                                toggleMemberInList(prev, member)
+                              )
+                            }
+                            style={
+                              active
+                                ? styles.splitPillActive
+                                : styles.splitPillInactive
+                            }
+                          >
+                            {active ? "✓ " : "+ "}
+                            {member}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {expSplitAmong.length === 0 ? (
+                      <p style={{ margin: "8px 0 0", fontSize: "0.82rem", color: "#fca5a5" }}>
+                        Pick at least one person to split this expense with.
+                      </p>
+                    ) : parsedAddAmount > 0 ? (
+                      <p style={{ margin: "8px 0 0", fontSize: "0.82rem", color: "#94a3b8" }}>
+                        {formatMoney(parsedAddAmount / expSplitAmong.length, activeCurrency)}{" "}
+                        / person ({expSplitAmong.length}{" "}
+                        {expSplitAmong.length === 1 ? "person" : "people"})
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading || expSplitAmong.length === 0}
+                    style={styles.buttonPrimary}
+                  >
+                    {loading
+                      ? "Saving..."
+                      : allMembersSelected
+                        ? "Add Expense (Split Equally)"
+                        : `Add Expense (Split Among ${expSplitAmong.length})`}
                   </button>
                 </form>
               </div>
             )}
 
+            {/* Category Breakdown Card */}
+            {categoryBreakdown.length > 0 && (
+              <div style={styles.card}>
+                <h3 style={{ marginTop: 0, marginBottom: "1rem" }}>
+                  Spending by Category
+                </h3>
+                {categoryBreakdown.map((cat) => {
+                  const pct =
+                    totalSpent > 0 ? Math.round((cat.amount / totalSpent) * 100) : 0;
+                  return (
+                    <div key={cat.id} style={{ marginBottom: "10px" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "0.88rem",
+                          marginBottom: "4px"
+                        }}
+                      >
+                        <span>
+                          {cat.icon} {cat.label}
+                        </span>
+                        <span style={{ color: "#cbd5e1" }}>
+                          <strong>{formatMoney(cat.amount, activeCurrency)}</strong>{" "}
+                          <span style={{ color: "#94a3b8" }}>({pct}%)</span>
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: "6px",
+                          backgroundColor: "#0f172a",
+                          borderRadius: "999px",
+                          overflow: "hidden"
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: "100%",
+                            backgroundColor: "#10b981",
+                            borderRadius: "999px"
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Simplified Settlements + Share/Export Actions */}
             <div style={styles.card}>
-              <h3 style={{ marginTop: 0 }}>Simplified Settlements</h3>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "10px",
+                  flexWrap: "wrap",
+                  marginBottom: "1rem"
+                }}
+              >
+                <h3 style={{ margin: 0 }}>Simplified Settlements</h3>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={handleCopyWhatsAppSummary}
+                    style={styles.buttonSmall}
+                  >
+                    Copy WhatsApp Summary
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    disabled={expenses.length === 0}
+                    style={styles.buttonSmall}
+                  >
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+
               {settlements.length === 0 ? (
                 <p style={{ color: "#34d399", marginBottom: 0 }}>
                   Everyone is settled up!
@@ -1221,8 +1621,18 @@ function App() {
                   No expenses yet. Add your first expense above!
                 </p>
               ) : (
-                expenses.map((exp) =>
-                  editingExpenseId === exp.id ? (
+                expenses.map((exp) => {
+                  const catMeta = getCategoryMeta(exp.category);
+                  const splitList =
+                    exp.splitAmong && exp.splitAmong.length > 0
+                      ? exp.splitAmong
+                      : selectedTrip.members || [];
+                  const isFullSplit =
+                    selectedTrip.members &&
+                    splitList.length === selectedTrip.members.length &&
+                    selectedTrip.members.every((m) => splitList.includes(m));
+
+                  return editingExpenseId === exp.id ? (
                     <form
                       key={exp.id}
                       onSubmit={(e) => handleSaveExpenseEdit(e, exp.id)}
@@ -1245,17 +1655,40 @@ function App() {
                         />
                       </label>
 
-                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                        Amount ({activeCurrency})
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={editAmount}
-                          onChange={(e) => setEditAmount(e.target.value)}
-                          style={styles.input}
-                          required
-                        />
-                      </label>
+                      <div
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                          gap: "10px"
+                        }}
+                      >
+                        <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
+                          Amount ({activeCurrency})
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editAmount}
+                            onChange={(e) => setEditAmount(e.target.value)}
+                            style={styles.input}
+                            required
+                          />
+                        </label>
+
+                        <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
+                          Category
+                          <select
+                            value={editCategory}
+                            onChange={(e) => setEditCategory(e.target.value)}
+                            style={styles.input}
+                          >
+                            {CATEGORIES.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.icon} {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
 
                       <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
                         Paid By
@@ -1272,10 +1705,47 @@ function App() {
                         </select>
                       </label>
 
+                      <div style={{ marginBottom: "14px" }}>
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: "0.85rem",
+                            color: "#cbd5e1",
+                            marginBottom: "6px"
+                          }}
+                        >
+                          Split Among ({editSplitAmong.length})
+                        </span>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          {selectedTrip.members?.map((member) => {
+                            const active = editSplitAmong.includes(member);
+                            return (
+                              <button
+                                key={member}
+                                type="button"
+                                onClick={() =>
+                                  setEditSplitAmong((prev) =>
+                                    toggleMemberInList(prev, member)
+                                  )
+                                }
+                                style={
+                                  active
+                                    ? styles.splitPillActive
+                                    : styles.splitPillInactive
+                                }
+                              >
+                                {active ? "✓ " : "+ "}
+                                {member}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       <div style={{ display: "flex", gap: "8px" }}>
                         <button
                           type="submit"
-                          disabled={loading}
+                          disabled={loading || editSplitAmong.length === 0}
                           style={styles.buttonPrimary}
                         >
                           Save Changes
@@ -1293,8 +1763,22 @@ function App() {
                     <div key={exp.id} style={styles.rowItem}>
                       <div>
                         <strong>{exp.title}</strong>
-                        <div style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
+                        {!exp.isSettlement && (
+                          <span style={styles.badgeCategory}>
+                            {catMeta.icon} {catMeta.label}
+                          </span>
+                        )}
+                        <div style={{ fontSize: "0.85rem", color: "#94a3b8", marginTop: "3px" }}>
                           Paid by {exp.paidBy}
+                          {!exp.isSettlement && (
+                            <span>
+                              {" "}
+                              •{" "}
+                              {isFullSplit
+                                ? "Split equally (all)"
+                                : `Split: ${splitList.join(", ")}`}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1332,8 +1816,8 @@ function App() {
                         )}
                       </div>
                     </div>
-                  )
-                )
+                  );
+                })
               )}
             </div>
           </>
