@@ -14,18 +14,43 @@ import {
   onSnapshot
 } from "firebase/firestore";
 import { auth, googleProvider, db } from "./firebase";
+import "./App.css";
 
 const CATEGORIES = [
-  { id: "Food", label: "Food", icon: "🍽️" },
-  { id: "Stay", label: "Stay", icon: "🏨" },
-  { id: "Transport", label: "Transport", icon: "🚕" },
-  { id: "Activities", label: "Activities", icon: "🎟️" },
-  { id: "Shopping", label: "Shopping", icon: "🛍️" },
-  { id: "Other", label: "Other", icon: "📦" }
+  { id: "Food", label: "Food", icon: "🍽️", color: "#f59e0b" },
+  { id: "Stay", label: "Stay", icon: "🏨", color: "#818cf8" },
+  { id: "Transport", label: "Transport", icon: "🚕", color: "#38bdf8" },
+  { id: "Activities", label: "Activities", icon: "🎟️", color: "#f472b6" },
+  { id: "Shopping", label: "Shopping", icon: "🛍️", color: "#c084fc" },
+  { id: "Other", label: "Other", icon: "📦", color: "#34d399" }
+];
+
+const AVATAR_COLORS = [
+  "#34d399",
+  "#38bdf8",
+  "#fbbf24",
+  "#f472b6",
+  "#a78bfa",
+  "#fb7185",
+  "#2dd4bf"
 ];
 
 function getCategoryMeta(catId) {
   return CATEGORIES.find((c) => c.id === catId) || CATEGORIES[CATEGORIES.length - 1];
+}
+
+function getInitials(name = "?") {
+  const parts = String(name).trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return String(name).slice(0, 2).toUpperCase();
+}
+
+function getAvatarColor(name = "") {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
 function escapeCsv(value) {
@@ -36,7 +61,6 @@ function escapeCsv(value) {
   return str;
 }
 
-// Builds a standard UPI deep link for INR settlements
 function buildUpiLink(upiId, payeeName, amount, note) {
   const pa = encodeURIComponent(upiId.trim());
   const pn = encodeURIComponent(payeeName.trim());
@@ -45,7 +69,6 @@ function buildUpiLink(upiId, payeeName, amount, note) {
   return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
 }
 
-// Generates a 6-character uppercase join code (avoids confusing 0/O and 1/I)
 function generateJoinCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
@@ -55,7 +78,6 @@ function generateJoinCode() {
   return code;
 }
 
-// Loads every ISO 4217 currency supported by the browser
 function getAllCurrencies() {
   const codes =
     typeof Intl.supportedValuesOf === "function"
@@ -73,7 +95,6 @@ function getAllCurrencies() {
   }));
 }
 
-// Formats any amount in the trip's selected currency
 function formatMoney(amount, currencyCode = "INR") {
   const value = Number(amount || 0);
   try {
@@ -88,7 +109,6 @@ function formatMoney(amount, currencyCode = "INR") {
   }
 }
 
-// Greedy debt simplification: minimizes the number of transactions
 function simplifyDebts(members, expenses) {
   const balances = {};
   members.forEach((m) => (balances[m] = 0));
@@ -147,6 +167,46 @@ function toggleMemberInList(list, member) {
     : [...list, member];
 }
 
+function LogoMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <line x1="16" y1="20" x2="48" y2="20" stroke="#34d399" strokeWidth="5" strokeLinecap="round" />
+      <line x1="16" y1="20" x2="32" y2="48" stroke="#34d399" strokeWidth="5" strokeLinecap="round" />
+      <line x1="48" y1="20" x2="32" y2="48" stroke="#34d399" strokeWidth="5" strokeLinecap="round" />
+      <circle cx="16" cy="20" r="7" fill="#10b981" />
+      <circle cx="48" cy="20" r="7" fill="#06b6d4" />
+      <circle cx="32" cy="48" r="7.5" fill="#f8fafc" />
+    </svg>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"/>
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"/>
+      <path fill="#FBBC05" d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"/>
+      <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
+    </svg>
+  );
+}
+
+function Avatar({ name, size = 28 }) {
+  return (
+    <span
+      className="sg-avatar"
+      title={name}
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: getAvatarColor(name)
+      }}
+    >
+      {getInitials(name)}
+    </span>
+  );
+}
+
 function App() {
   const allCurrencies = useMemo(() => getAllCurrencies(), []);
 
@@ -155,7 +215,11 @@ function App() {
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [expenses, setExpenses] = useState([]);
 
-  // Join trip state (auto-fills if opened via ?join=CODE link)
+  // UI view state
+  const [activeTab, setActiveTab] = useState("overview");
+  const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
+
+  // Join trip state
   const [joinCodeInput, setJoinCodeInput] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get("join") || "").trim().toUpperCase();
@@ -182,12 +246,23 @@ function App() {
   const [editCategory, setEditCategory] = useState("Other");
   const [editSplitAmong, setEditSplitAmong] = useState([]);
 
-  // UPI Quick-Pay state (for INR trips)
+  // UPI Quick-Pay state
   const [showUpiEditor, setShowUpiEditor] = useState(false);
   const [upiDrafts, setUpiDrafts] = useState({});
 
-  const [status, setStatus] = useState("");
+  // Toast state
+  const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  const notify = (message, type = "success") => {
+    setToast({ message, type });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -203,7 +278,7 @@ function App() {
     return () => unsubscribe();
   }, []);
 
-  // Real-time sync for the currently open trip and its expenses
+  // Real-time sync for open trip & expenses
   useEffect(() => {
     if (!selectedTrip?.id) {
       setExpenses([]);
@@ -223,7 +298,7 @@ function App() {
           );
         }
       },
-      (err) => setStatus("Live trip sync error: " + err.message)
+      (err) => notify("Live trip sync error: " + err.message, "error")
     );
 
     const expensesQuery = query(
@@ -237,7 +312,7 @@ function App() {
         const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setExpenses(data);
       },
-      (err) => setStatus("Could not sync expenses: " + err.message)
+      (err) => notify("Could not sync expenses: " + err.message, "error")
     );
 
     return () => {
@@ -246,7 +321,6 @@ function App() {
     };
   }, [selectedTrip?.id]);
 
-  // Keep Paid By and Split Among valid if members change live
   const membersKey = selectedTrip?.members?.join("|") || "";
   useEffect(() => {
     if (!selectedTrip?.members) return;
@@ -261,18 +335,16 @@ function App() {
   const handleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-      setStatus("");
     } catch (err) {
-      setStatus("Login error: " + err.message);
+      notify("Login error: " + err.message, "error");
     }
   };
 
   const handleLogout = async () => {
     await signOut(auth);
-    setStatus("Signed out.");
+    notify("Signed out.");
   };
 
-  // Loads ONLY trips where the signed-in user is a member or the Trip Head
   const loadTrips = async (currentUser = user) => {
     if (!currentUser) return;
     try {
@@ -300,14 +372,13 @@ function App() {
       );
       setTrips(data);
     } catch (err) {
-      setStatus("Could not load trips: " + err.message);
+      notify("Could not load trips: " + err.message, "error");
     }
   };
 
   const openTrip = (trip) => {
     let tripToOpen = trip;
 
-    // Auto-upgrade older trips (created before joinCode/memberUids existed)
     if (
       user &&
       (trip.tripHeadEmail === user.email || trip.tripHeadUid === user.uid) &&
@@ -326,6 +397,8 @@ function App() {
     }
 
     setSelectedTrip(tripToOpen);
+    setActiveTab("overview");
+    setShowAddExpenseModal(false);
     setExpPaidBy(tripToOpen.members?.[0] || "");
     setExpSplitAmong(tripToOpen.members || []);
     setExpCategory("Food");
@@ -333,7 +406,6 @@ function App() {
     setShowUpiEditor(false);
     setUpiDrafts(tripToOpen.upiIds || {});
     setNewMemberName("");
-    setStatus("");
   };
 
   const handleCreateTrip = async (e) => {
@@ -368,10 +440,10 @@ function App() {
 
       setTripName("");
       setMembersInput("");
-      setStatus(`Trip created! Share join code: ${joinCode}`);
+      notify(`Trip created! Share join code: ${joinCode}`);
       loadTrips(user);
     } catch (err) {
-      setStatus("Error creating trip: " + err.message);
+      notify("Error creating trip: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -390,7 +462,7 @@ function App() {
       const snapshot = await getDocs(q);
 
       if (snapshot.empty) {
-        setStatus(`No trip found with code "${code}". Check the code and try again.`);
+        notify(`No trip found with code "${code}".`, "error");
         return;
       }
 
@@ -406,12 +478,12 @@ function App() {
         setJoinCodeInput("");
         window.history.replaceState({}, "", window.location.pathname);
         openTrip(tripData);
-        setStatus("You're already a member of this trip.");
+        notify("You're already a member of this trip.");
         return;
       }
 
       if (tripData.isLocked) {
-        setStatus("This trip is locked by the Trip Head and cannot accept new members.");
+        notify("This trip is locked and cannot accept new members.", "error");
         return;
       }
 
@@ -443,9 +515,9 @@ function App() {
       window.history.replaceState({}, "", window.location.pathname);
       await loadTrips(user);
       openTrip(updatedTrip);
-      setStatus(`Joined "${tripData.name}"!`);
+      notify(`Joined "${tripData.name}"!`);
     } catch (err) {
-      setStatus("Error joining trip: " + err.message);
+      notify("Error joining trip: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -455,9 +527,9 @@ function App() {
     if (!selectedTrip?.joinCode) return;
     try {
       await navigator.clipboard.writeText(selectedTrip.joinCode);
-      setStatus(`Join code ${selectedTrip.joinCode} copied!`);
+      notify(`Join code ${selectedTrip.joinCode} copied!`);
     } catch {
-      setStatus(`Join code: ${selectedTrip.joinCode}`);
+      notify(`Join code: ${selectedTrip.joinCode}`);
     }
   };
 
@@ -467,9 +539,9 @@ function App() {
     const text = `Join "${selectedTrip.name}" on SettleGraph!\nLink: ${inviteUrl}\nJoin Code: ${selectedTrip.joinCode}`;
     try {
       await navigator.clipboard.writeText(text);
-      setStatus("Invite link & code copied! Paste it in WhatsApp.");
+      notify("Invite link & code copied for WhatsApp!");
     } catch {
-      setStatus(`Share code: ${selectedTrip.joinCode}`);
+      notify(`Share code: ${selectedTrip.joinCode}`);
     }
   };
 
@@ -481,7 +553,7 @@ function App() {
     if (!expTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
 
     if (expSplitAmong.length === 0) {
-      setStatus("Select at least one member to split this expense with.");
+      notify("Select at least one member to split with.", "error");
       return;
     }
 
@@ -500,9 +572,10 @@ function App() {
       setExpTitle("");
       setExpAmount("");
       setExpSplitAmong(selectedTrip.members || []);
-      setStatus("Expense added!");
+      setShowAddExpenseModal(false);
+      notify("Expense added!");
     } catch (err) {
-      setStatus("Error adding expense: " + err.message);
+      notify("Error adding expense: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -522,16 +595,15 @@ function App() {
         createdBy: user.email,
         createdAt: new Date().toISOString()
       });
-      setStatus(
-        `Settled ${formatMoney(settlement.amount, activeCurrency)} between ${settlement.from} and ${settlement.to}!`
+      notify(
+        `Settled ${formatMoney(settlement.amount, activeCurrency)} (${settlement.from} → ${settlement.to})`
       );
     } catch (err) {
-      setStatus("Error settling up: " + err.message);
+      notify("Error settling up: " + err.message, "error");
     }
   };
 
-  // --- UPI Quick-Pay Handlers ---
-
+  // UPI Handlers
   const openUpiEditor = () => {
     setUpiDrafts(selectedTrip?.upiIds || {});
     setShowUpiEditor((prev) => !prev);
@@ -546,7 +618,7 @@ function App() {
       const val = (upiDrafts[member] || "").trim();
       if (!val) continue;
       if (!val.includes("@") || /\s/.test(val)) {
-        setStatus(`Invalid UPI ID for ${member} ("${val}"). Format should be like name@upi.`);
+        notify(`Invalid UPI ID for ${member} (expected format: name@upi).`, "error");
         return;
       }
       cleaned[member] = val;
@@ -558,9 +630,9 @@ function App() {
         upiIds: cleaned
       });
       setShowUpiEditor(false);
-      setStatus("UPI IDs saved! Quick-Pay buttons are now active.");
+      notify("UPI IDs saved!");
     } catch (err) {
-      setStatus("Error saving UPI IDs: " + err.message);
+      notify("Error saving UPI IDs: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -569,14 +641,13 @@ function App() {
   const handleCopyUpi = async (member, upiId) => {
     try {
       await navigator.clipboard.writeText(upiId);
-      setStatus(`Copied ${member}'s UPI ID (${upiId})!`);
+      notify(`Copied ${member}'s UPI ID (${upiId})`);
     } catch {
-      setStatus(`${member}'s UPI ID: ${upiId}`);
+      notify(`${member}'s UPI ID: ${upiId}`);
     }
   };
 
-  // --- Trip Head Controls ---
-
+  // Trip Head Controls
   const isTripHead = Boolean(
     user &&
       selectedTrip &&
@@ -594,14 +665,13 @@ function App() {
       await updateDoc(doc(db, "trips", selectedTrip.id), {
         isLocked: nextLocked
       });
-      if (nextLocked) setEditingExpenseId(null);
-      setStatus(
-        nextLocked
-          ? "Trip locked. No expenses or members can be changed until unlocked."
-          : "Trip unlocked. You can now edit expenses and members again."
-      );
+      if (nextLocked) {
+        setEditingExpenseId(null);
+        setShowAddExpenseModal(false);
+      }
+      notify(nextLocked ? "Trip locked." : "Trip unlocked.");
     } catch (err) {
-      setStatus("Error updating trip lock: " + err.message);
+      notify("Error updating trip lock: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -619,7 +689,7 @@ function App() {
       (m) => m.toLowerCase() === trimmed.toLowerCase()
     );
     if (duplicate) {
-      setStatus(`"${trimmed}" is already a member of this trip.`);
+      notify(`"${trimmed}" is already in this trip.`, "error");
       return;
     }
 
@@ -631,9 +701,9 @@ function App() {
       });
       setExpSplitAmong((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
       setNewMemberName("");
-      setStatus(`Added ${trimmed} to the trip.`);
+      notify(`Added ${trimmed} to the trip.`);
     } catch (err) {
-      setStatus("Error adding member: " + err.message);
+      notify("Error adding member: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -643,7 +713,7 @@ function App() {
     if (!isTripHead || isLocked) return;
 
     if (member === selectedTrip.tripHeadName) {
-      setStatus("The Trip Head cannot be removed from the trip.");
+      notify("The Trip Head cannot be removed.", "error");
       return;
     }
 
@@ -654,25 +724,21 @@ function App() {
     );
 
     if (isUsedInExpenses) {
-      setStatus(
-        `Cannot remove ${member} because they are already part of existing expenses.`
-      );
+      notify(`Cannot remove ${member} — they are part of existing expenses.`, "error");
       return;
     }
 
     if (!window.confirm(`Remove ${member} from this trip?`)) return;
 
-    const updatedMembers = (selectedTrip.members || []).filter(
-      (m) => m !== member
-    );
+    const updatedMembers = (selectedTrip.members || []).filter((m) => m !== member);
     setLoading(true);
     try {
       await updateDoc(doc(db, "trips", selectedTrip.id), {
         members: updatedMembers
       });
-      setStatus(`Removed ${member} from the trip.`);
+      notify(`Removed ${member}.`);
     } catch (err) {
-      setStatus("Error removing member: " + err.message);
+      notify("Error removing member: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -690,7 +756,6 @@ function App() {
         ? exp.splitAmong
         : selectedTrip.members || []
     );
-    setStatus("");
   };
 
   const cancelEditingExpense = () => {
@@ -708,12 +773,12 @@ function App() {
 
     const numericAmount = parseFloat(editAmount);
     if (!editTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) {
-      setStatus("Please enter a valid description and positive amount.");
+      notify("Enter a valid description and positive amount.", "error");
       return;
     }
 
     if (editSplitAmong.length === 0) {
-      setStatus("Select at least one member to split this expense with.");
+      notify("Select at least one member to split with.", "error");
       return;
     }
 
@@ -727,9 +792,9 @@ function App() {
         splitAmong: editSplitAmong
       });
       setEditingExpenseId(null);
-      setStatus("Expense updated!");
+      notify("Expense updated!");
     } catch (err) {
-      setStatus("Error updating expense: " + err.message);
+      notify("Error updating expense: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -745,9 +810,9 @@ function App() {
     try {
       await deleteDoc(doc(db, "trips", selectedTrip.id, "expenses", exp.id));
       if (editingExpenseId === exp.id) setEditingExpenseId(null);
-      setStatus(`Deleted "${exp.title}".`);
+      notify(`Deleted "${exp.title}".`);
     } catch (err) {
-      setStatus("Error deleting expense: " + err.message);
+      notify("Error deleting expense: " + err.message, "error");
     } finally {
       setLoading(false);
     }
@@ -761,9 +826,11 @@ function App() {
     ? simplifyDebts(selectedTrip.members || [], expenses)
     : { settlements: [] };
 
-  const totalSpent = expenses
-    .filter((e) => !e.isSettlement)
-    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const nonSettlementExpenses = expenses.filter((e) => !e.isSettlement);
+  const totalSpent = nonSettlementExpenses.reduce(
+    (sum, e) => sum + Number(e.amount || 0),
+    0
+  );
 
   const categoryBreakdown = useMemo(() => {
     const totals = {};
@@ -815,9 +882,9 @@ function App() {
 
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
-      setStatus("WhatsApp summary copied! Paste it into your group chat.");
+      notify("WhatsApp summary copied!");
     } catch {
-      setStatus("Could not copy automatically. Check clipboard permissions.");
+      notify("Could not copy automatically.", "error");
     }
   };
 
@@ -863,217 +930,7 @@ function App() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setStatus("CSV downloaded!");
-  };
-
-  const styles = {
-    page: {
-      minHeight: "100vh",
-      backgroundColor: "#0f172a",
-      color: "#f8fafc",
-      fontFamily: "system-ui, -apple-system, sans-serif",
-      padding: "2rem 1rem"
-    },
-    container: {
-      maxWidth: "720px",
-      margin: "0 auto"
-    },
-    card: {
-      backgroundColor: "#1e293b",
-      border: "1px solid #334155",
-      borderRadius: "12px",
-      padding: "1.5rem",
-      marginBottom: "1.5rem"
-    },
-    buttonPrimary: {
-      backgroundColor: "#10b981",
-      color: "#0f172a",
-      border: "none",
-      borderRadius: "8px",
-      padding: "10px 18px",
-      fontWeight: "600",
-      cursor: "pointer"
-    },
-    buttonUpi: {
-      display: "inline-block",
-      backgroundColor: "#10b981",
-      color: "#0f172a",
-      border: "none",
-      borderRadius: "6px",
-      padding: "7px 12px",
-      fontSize: "0.82rem",
-      fontWeight: "700",
-      textDecoration: "none",
-      cursor: "pointer"
-    },
-    buttonSecondary: {
-      backgroundColor: "#334155",
-      color: "#f8fafc",
-      border: "1px solid #475569",
-      borderRadius: "8px",
-      padding: "8px 14px",
-      fontWeight: "500",
-      cursor: "pointer"
-    },
-    buttonSmall: {
-      backgroundColor: "#334155",
-      color: "#f8fafc",
-      border: "1px solid #475569",
-      borderRadius: "6px",
-      padding: "5px 10px",
-      fontSize: "0.8rem",
-      fontWeight: "500",
-      cursor: "pointer"
-    },
-    buttonDangerSmall: {
-      backgroundColor: "#450a0a",
-      color: "#fca5a5",
-      border: "1px solid #7f1d1d",
-      borderRadius: "6px",
-      padding: "5px 10px",
-      fontSize: "0.8rem",
-      fontWeight: "500",
-      cursor: "pointer"
-    },
-    buttonWarning: {
-      backgroundColor: "#78350f",
-      color: "#fde68a",
-      border: "1px solid #b45309",
-      borderRadius: "8px",
-      padding: "8px 14px",
-      fontWeight: "600",
-      cursor: "pointer"
-    },
-    badgeLocked: {
-      display: "inline-block",
-      backgroundColor: "#78350f",
-      color: "#fde68a",
-      border: "1px solid #b45309",
-      borderRadius: "999px",
-      padding: "2px 10px",
-      fontSize: "0.75rem",
-      fontWeight: "600",
-      marginLeft: "8px",
-      verticalAlign: "middle"
-    },
-    badgeLive: {
-      display: "inline-block",
-      backgroundColor: "#064e3b",
-      color: "#6ee7b7",
-      border: "1px solid #059669",
-      borderRadius: "999px",
-      padding: "2px 9px",
-      fontSize: "0.72rem",
-      fontWeight: "600",
-      marginLeft: "8px",
-      verticalAlign: "middle"
-    },
-    badgeCategory: {
-      display: "inline-block",
-      backgroundColor: "#1e293b",
-      color: "#cbd5e1",
-      border: "1px solid #334155",
-      borderRadius: "999px",
-      padding: "2px 8px",
-      fontSize: "0.72rem",
-      marginLeft: "8px",
-      verticalAlign: "middle"
-    },
-    splitPillActive: {
-      backgroundColor: "#064e3b",
-      color: "#a7f3d0",
-      border: "1px solid #10b981",
-      borderRadius: "999px",
-      padding: "5px 12px",
-      fontSize: "0.82rem",
-      fontWeight: "600",
-      cursor: "pointer"
-    },
-    splitPillInactive: {
-      backgroundColor: "#0f172a",
-      color: "#64748b",
-      border: "1px solid #334155",
-      borderRadius: "999px",
-      padding: "5px 12px",
-      fontSize: "0.82rem",
-      fontWeight: "500",
-      cursor: "pointer"
-    },
-    joinCodeBox: {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      flexWrap: "wrap",
-      gap: "10px",
-      backgroundColor: "#0f172a",
-      border: "1px dashed #334155",
-      borderRadius: "8px",
-      padding: "10px 12px",
-      marginTop: "12px",
-      marginBottom: "12px"
-    },
-    upiPanel: {
-      backgroundColor: "#0f172a",
-      border: "1px solid #334155",
-      borderRadius: "8px",
-      padding: "1rem",
-      marginBottom: "1rem"
-    },
-    memberChip: {
-      display: "inline-flex",
-      alignItems: "center",
-      gap: "6px",
-      backgroundColor: "#0f172a",
-      border: "1px solid #334155",
-      borderRadius: "999px",
-      padding: "5px 12px",
-      fontSize: "0.85rem",
-      color: "#e2e8f0"
-    },
-    chipRemoveBtn: {
-      background: "none",
-      border: "none",
-      color: "#fca5a5",
-      cursor: "pointer",
-      fontWeight: "700",
-      padding: "0 2px",
-      fontSize: "0.95rem",
-      lineHeight: 1
-    },
-    input: {
-      width: "100%",
-      padding: "10px 12px",
-      borderRadius: "8px",
-      border: "1px solid #475569",
-      backgroundColor: "#0f172a",
-      color: "#f8fafc",
-      marginTop: "6px",
-      marginBottom: "14px",
-      boxSizing: "border-box"
-    },
-    tripItem: {
-      backgroundColor: "#0f172a",
-      border: "1px solid #334155",
-      borderRadius: "8px",
-      padding: "1rem",
-      marginBottom: "0.75rem",
-      cursor: "pointer",
-      textAlign: "left",
-      width: "100%",
-      color: "#f8fafc"
-    },
-    rowItem: {
-      backgroundColor: "#0f172a",
-      border: "1px solid #334155",
-      borderRadius: "8px",
-      padding: "0.85rem 1rem",
-      marginBottom: "0.6rem",
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      gap: "12px",
-      flexWrap: "wrap"
-    }
+    notify("CSV downloaded!");
   };
 
   const parsedAddAmount = parseFloat(expAmount);
@@ -1082,934 +939,1103 @@ function App() {
     expSplitAmong.length === selectedTrip.members.length;
 
   return (
-    <div style={styles.page}>
-      <div style={styles.container}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "1.5rem"
-          }}
-        >
-          <div>
-            <h1 style={{ margin: 0, fontSize: "2rem" }}>SettleGraph</h1>
-            <p style={{ margin: "4px 0 0", color: "#94a3b8" }}>
-              Group trip expenses &amp; debt simplification
-            </p>
-          </div>
+    <div className="sg-app">
+      {/* Top Navigation */}
+      <header className="sg-nav">
+        <div className="sg-nav-inner">
+          <button
+            type="button"
+            className="sg-brand"
+            onClick={() => {
+              if (selectedTrip) {
+                setSelectedTrip(null);
+                setEditingExpenseId(null);
+                setShowUpiEditor(false);
+                if (user) loadTrips(user);
+              }
+            }}
+          >
+            <span className="sg-brand-mark">
+              <LogoMark />
+            </span>
+            <span>
+              <span className="sg-brand-title">SettleGraph</span>
+              <span className="sg-brand-sub">Smart group trip settlements</span>
+            </span>
+          </button>
+
           {user && (
-            <button onClick={handleLogout} style={styles.buttonSecondary}>
-              Sign out
-            </button>
+            <div className="sg-nav-user">
+              <div className="sg-user-pill">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt=""
+                    className="sg-user-photo"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <Avatar name={user.displayName || user.email} size={26} />
+                )}
+                <span className="sg-user-name">
+                  {user.displayName || user.email}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="sg-btn sg-btn-ghost sg-btn-sm"
+              >
+                Sign out
+              </button>
+            </div>
           )}
         </div>
+      </header>
 
+      <main className="sg-container">
         {!user ? (
-          <div style={{ ...styles.card, textAlign: "center", padding: "3rem 1.5rem" }}>
-            <h2 style={{ marginTop: 0 }}>Welcome to SettleGraph</h2>
-            <p style={{ color: "#94a3b8", marginBottom: "1.5rem" }}>
+          /* Landing / Login Hero */
+          <section className="sg-hero">
+            <div className="sg-hero-badge">
+              <span className="sg-pulse-dot" />
+              Real-time group expense tracker
+            </div>
+            <h2>
+              Split trip costs in{" "}
+              <span className="sg-hero-gradient">fewest possible transfers</span>
+            </h2>
+            <p>
               {joinCodeInput
-                ? `Sign in with Google to join trip code ${joinCodeInput}.`
-                : "Sign in with Google to create trips, join with a code, and manage shared expenses."}
+                ? `Sign in with Google to jump straight into trip code ${joinCodeInput}.`
+                : "Create private trip groups, invite friends with a 6-character code, track expenses live, and settle up in one tap with UPI."}
             </p>
-            <button onClick={handleLogin} style={styles.buttonPrimary}>
-              Sign in with Google
+
+            <div className="sg-feature-pills">
+              <span className="sg-feature-pill">⚡ Live Sync</span>
+              <span className="sg-feature-pill">🧮 Debt Simplification</span>
+              <span className="sg-feature-pill">💸 UPI Quick-Pay</span>
+              <span className="sg-feature-pill">🌍 Multi-Currency</span>
+            </div>
+
+            <button type="button" onClick={handleLogin} className="sg-google-btn">
+              <GoogleIcon />
+              Continue with Google
             </button>
-          </div>
+          </section>
         ) : !selectedTrip ? (
+          /* Dashboard View */
           <>
-            {/* Join a Trip Card */}
-            <div style={styles.card}>
-              <p style={{ margin: "0 0 1rem", color: "#cbd5e1", fontSize: "0.9rem" }}>
-                Signed in as <strong>{user.displayName}</strong> ({user.email})
-              </p>
-
-              <h3 style={{ marginTop: 0, marginBottom: "6px" }}>Join a Trip with Code</h3>
-              <p style={{ margin: "0 0 12px", fontSize: "0.85rem", color: "#94a3b8" }}>
-                Got a 6-character code from a friend? Enter it below to join their group.
-              </p>
-
-              <form
-                onSubmit={handleJoinTrip}
-                style={{
-                  display: "flex",
-                  gap: "8px",
-                  flexWrap: "wrap",
-                  alignItems: "center"
-                }}
-              >
-                <input
-                  type="text"
-                  placeholder="Enter code (e.g., K7M9P2)"
-                  value={joinCodeInput}
-                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                  maxLength={8}
-                  style={{
-                    ...styles.input,
-                    marginTop: 0,
-                    marginBottom: 0,
-                    flex: "1 1 180px",
-                    letterSpacing: "2px",
-                    fontWeight: "600",
-                    textTransform: "uppercase"
-                  }}
-                />
-                <button type="submit" disabled={loading} style={styles.buttonPrimary}>
-                  {loading ? "Joining..." : "Join Trip"}
-                </button>
-              </form>
-
-              {status && (
-                <p style={{ marginTop: "12px", color: "#34d399", marginBottom: 0 }}>
-                  {status}
+            <div className="sg-dash-grid">
+              {/* Join Trip Card */}
+              <section className="sg-card" style={{ marginBottom: 0 }}>
+                <div className="sg-card-header" style={{ marginBottom: "0.6rem" }}>
+                  <h3 className="sg-card-title">Join with Code</h3>
+                  <span className="sg-badge sg-badge-live">Instant Access</span>
+                </div>
+                <p className="sg-muted" style={{ marginBottom: "1rem" }}>
+                  Enter a friend&apos;s 6-character trip code to join their group right away.
                 </p>
-              )}
-            </div>
-
-            {/* Your Private Trips Card */}
-            <div style={styles.card}>
-              <h3 style={{ marginTop: 0 }}>Your Trips ({trips.length})</h3>
-              <p style={{ fontSize: "0.85rem", color: "#94a3b8", marginTop: 0 }}>
-                Only trips you created or joined appear here.
-              </p>
-              {trips.length === 0 ? (
-                <p style={{ color: "#94a3b8", marginBottom: 0 }}>
-                  No trips yet. Join a trip above or create a new one below!
-                </p>
-              ) : (
-                trips.map((trip) => (
+                <form onSubmit={handleJoinTrip}>
+                  <div className="sg-field">
+                    <input
+                      type="text"
+                      placeholder="e.g. K7M9P2"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      maxLength={8}
+                      className="sg-input sg-code-input"
+                    />
+                  </div>
                   <button
-                    key={trip.id}
-                    onClick={() => openTrip(trip)}
-                    style={styles.tripItem}
+                    type="submit"
+                    disabled={loading || !joinCodeInput.trim()}
+                    className="sg-btn sg-btn-primary"
+                    style={{ width: "100%" }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "8px",
-                        flexWrap: "wrap"
-                      }}
-                    >
-                      <strong style={{ fontSize: "1.1rem" }}>
-                        {trip.name}{" "}
-                        <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
-                          ({trip.currency || "INR"})
-                        </span>
-                        {trip.isLocked && (
-                          <span style={styles.badgeLocked}>Locked</span>
-                        )}
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "#34d399" }}>
-                        Trip Head: {trip.tripHeadName}
-                      </span>
-                    </div>
-                    <p style={{ margin: "6px 0 0", fontSize: "0.9rem", color: "#94a3b8" }}>
-                      Members: {trip.members?.join(", ")}
-                    </p>
+                    {loading ? "Joining..." : "Join Trip"}
                   </button>
-                ))
-              )}
-            </div>
+                </form>
+              </section>
 
-            {/* Create a New Trip Card */}
-            <div style={styles.card}>
-              <h3 style={{ marginTop: 0 }}>Create a New Trip</h3>
-              <form onSubmit={handleCreateTrip}>
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Trip Name
-                  <input
-                    type="text"
-                    placeholder="e.g., Kasol - Manali Trip"
-                    value={tripName}
-                    onChange={(e) => setTripName(e.target.value)}
-                    style={styles.input}
-                    required
-                  />
-                </label>
+              {/* Create Trip Card */}
+              <section className="sg-card" style={{ marginBottom: 0 }}>
+                <div className="sg-card-header" style={{ marginBottom: "0.6rem" }}>
+                  <h3 className="sg-card-title">Create a New Trip</h3>
+                  <span className="sg-badge sg-badge-currency">
+                    {allCurrencies.length} Currencies
+                  </span>
+                </div>
+                <form onSubmit={handleCreateTrip}>
+                  <div className="sg-field">
+                    <label className="sg-label">Trip Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Kasol – Manali Trip"
+                      value={tripName}
+                      onChange={(e) => setTripName(e.target.value)}
+                      className="sg-input"
+                      required
+                    />
+                  </div>
 
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Currency ({allCurrencies.length} supported)
-                  <select
-                    value={tripCurrency}
-                    onChange={(e) => setTripCurrency(e.target.value)}
-                    style={styles.input}
+                  <div className="sg-form-row">
+                    <div className="sg-field">
+                      <label className="sg-label">Currency</label>
+                      <select
+                        value={tripCurrency}
+                        onChange={(e) => setTripCurrency(e.target.value)}
+                        className="sg-select"
+                      >
+                        {allCurrencies.map(({ code, name }) => (
+                          <option key={code} value={code}>
+                            {code} — {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sg-field">
+                      <label className="sg-label">Members (optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Suyog, Aniket, Hriday"
+                        value={membersInput}
+                        onChange={(e) => setMembersInput(e.target.value)}
+                        className="sg-input"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="sg-btn sg-btn-primary"
+                    style={{ width: "100%" }}
                   >
-                    {allCurrencies.map(({ code, name }) => (
-                      <option key={code} value={code}>
-                        {code} — {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Other Members (optional, comma separated)
-                  <input
-                    type="text"
-                    placeholder="e.g., Suyog, Aniket, Hriday"
-                    value={membersInput}
-                    onChange={(e) => setMembersInput(e.target.value)}
-                    style={styles.input}
-                  />
-                </label>
-
-                <button type="submit" disabled={loading} style={styles.buttonPrimary}>
-                  {loading ? "Creating..." : "Create Trip"}
-                </button>
-              </form>
+                    {loading ? "Creating..." : "+ Create Trip"}
+                  </button>
+                </form>
+              </section>
             </div>
+
+            {/* Your Private Trips */}
+            <section className="sg-card">
+              <div className="sg-card-header">
+                <div>
+                  <h3 className="sg-card-title">Your Trips ({trips.length})</h3>
+                  <p className="sg-muted" style={{ marginTop: "2px" }}>
+                    Private to your account — only trips you created or joined show up here.
+                  </p>
+                </div>
+              </div>
+
+              {trips.length === 0 ? (
+                <div className="sg-empty">
+                  <div className="sg-empty-icon">🏔️</div>
+                  <p className="sg-muted">
+                    No trips yet. Create one above or enter a friend&apos;s join code!
+                  </p>
+                </div>
+              ) : (
+                <div className="sg-trips-grid">
+                  {trips.map((trip) => {
+                    const list = trip.members || [];
+                    const visibleMembers = list.slice(0, 4);
+                    const overflow = list.length - visibleMembers.length;
+
+                    return (
+                      <button
+                        key={trip.id}
+                        type="button"
+                        onClick={() => openTrip(trip)}
+                        className="sg-trip-card"
+                      >
+                        <div>
+                          <div className="sg-trip-card-top">
+                            <h4 className="sg-trip-name">{trip.name}</h4>
+                            <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+                              <span className="sg-badge sg-badge-currency">
+                                {trip.currency || "INR"}
+                              </span>
+                              {trip.isLocked && (
+                                <span className="sg-badge sg-badge-locked">🔒</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "8px",
+                              marginTop: "0.85rem"
+                            }}
+                          >
+                            <div className="sg-avatar-stack">
+                              {visibleMembers.map((m) => (
+                                <Avatar key={m} name={m} size={26} />
+                              ))}
+                              {overflow > 0 && (
+                                <span
+                                  className="sg-avatar sg-avatar-more"
+                                  style={{ width: 26, height: 26 }}
+                                >
+                                  +{overflow}
+                                </span>
+                              )}
+                            </div>
+                            <span className="sg-muted" style={{ fontSize: "0.78rem" }}>
+                              {list.length} {list.length === 1 ? "member" : "members"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="sg-trip-meta">
+                          <span>Head: {trip.tripHeadName}</span>
+                          <span style={{ color: "#34d399", fontWeight: 700 }}>Open →</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </>
         ) : (
+          /* Trip Workspace View */
           <>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "1rem",
-                gap: "10px",
-                flexWrap: "wrap"
-              }}
-            >
+            <div className="sg-trip-topbar">
               <button
+                type="button"
                 onClick={() => {
                   setSelectedTrip(null);
                   setEditingExpenseId(null);
                   setShowUpiEditor(false);
-                  setStatus("");
                   loadTrips(user);
                 }}
-                style={styles.buttonSecondary}
+                className="sg-btn sg-btn-secondary sg-btn-sm"
               >
-                ← Back to Trips
+                ← All Trips
               </button>
 
-              {isTripHead && (
-                <button
-                  onClick={handleToggleLock}
-                  disabled={loading}
-                  style={isLocked ? styles.buttonWarning : styles.buttonSecondary}
-                >
-                  {isLocked ? "🔓 Unlock Trip" : "🔒 Lock Trip"}
-                </button>
-              )}
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddExpenseModal(true)}
+                    className="sg-btn sg-btn-primary sg-btn-sm"
+                  >
+                    + Add Expense
+                  </button>
+                )}
+                {isTripHead && (
+                  <button
+                    type="button"
+                    onClick={handleToggleLock}
+                    disabled={loading}
+                    className={`sg-btn sg-btn-sm ${
+                      isLocked ? "sg-btn-warning" : "sg-btn-secondary"
+                    }`}
+                  >
+                    {isLocked ? "🔓 Unlock Trip" : "🔒 Lock Trip"}
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div style={styles.card}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "10px",
-                  flexWrap: "wrap"
-                }}
-              >
-                <h2 style={{ margin: 0 }}>
-                  {selectedTrip.name}{" "}
-                  <span style={{ fontSize: "0.95rem", color: "#94a3b8" }}>
-                    ({activeCurrency})
-                  </span>
-                  <span style={styles.badgeLive}>● Live</span>
-                  {isLocked && <span style={styles.badgeLocked}>Locked</span>}
-                </h2>
-                <span style={{ color: "#34d399", fontWeight: "600" }}>
-                  Total Spent: {formatMoney(totalSpent, activeCurrency)}
-                </span>
+            {/* Trip Hero Card */}
+            <section className="sg-card sg-trip-hero">
+              <div className="sg-trip-title-row">
+                <div>
+                  <h2 className="sg-trip-heading">
+                    {selectedTrip.name}
+                    <span className="sg-badge sg-badge-currency">{activeCurrency}</span>
+                    <span className="sg-badge sg-badge-live">
+                      <span className="sg-pulse-dot" /> Live
+                    </span>
+                    {isLocked && (
+                      <span className="sg-badge sg-badge-locked">🔒 Locked</span>
+                    )}
+                  </h2>
+                  <p className="sg-muted" style={{ marginTop: "6px" }}>
+                    Trip Head:{" "}
+                    <strong style={{ color: "#e2e8f0" }}>
+                      {selectedTrip.tripHeadName}
+                    </strong>
+                    {isTripHead && (
+                      <span style={{ color: "#34d399", marginLeft: "6px" }}>
+                        • Admin controls enabled
+                      </span>
+                    )}
+                  </p>
+                </div>
               </div>
 
-              <p style={{ margin: "8px 0 0", color: "#94a3b8", fontSize: "0.85rem" }}>
-                Trip Head: <strong style={{ color: "#e2e8f0" }}>{selectedTrip.tripHeadName}</strong>
-                {isTripHead && (
-                  <span style={{ color: "#34d399", marginLeft: "6px" }}>
-                    (You have admin controls)
-                  </span>
-                )}
-              </p>
+              {/* KPI Cards */}
+              <div className="sg-kpi-grid">
+                <div className="sg-kpi">
+                  <div className="sg-kpi-label">Total Spent</div>
+                  <div className="sg-kpi-value accent">
+                    {formatMoney(totalSpent, activeCurrency)}
+                  </div>
+                </div>
+                <div className="sg-kpi">
+                  <div className="sg-kpi-label">Pending Transfers</div>
+                  <div className="sg-kpi-value">
+                    {settlements.length === 0 ? "All Clear ✓" : settlements.length}
+                  </div>
+                </div>
+                <div className="sg-kpi">
+                  <div className="sg-kpi-label">Expenses Logged</div>
+                  <div className="sg-kpi-value">{nonSettlementExpenses.length}</div>
+                </div>
+              </div>
 
-              {/* Shareable Join Code Bar */}
+              {/* Join Code Bar */}
               {selectedTrip.joinCode && (
-                <div style={styles.joinCodeBox}>
+                <div className="sg-join-bar">
                   <div>
-                    <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
-                      Join Code:{" "}
-                    </span>
-                    <strong
-                      style={{
-                        fontSize: "1.05rem",
-                        letterSpacing: "2px",
-                        color: "#34d399"
-                      }}
-                    >
-                      {selectedTrip.joinCode}
-                    </strong>
+                    <span className="sg-muted">Invite Join Code:</span>
+                    <span className="sg-join-code">{selectedTrip.joinCode}</span>
                   </div>
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       onClick={handleCopyCode}
-                      style={styles.buttonSmall}
+                      className="sg-btn sg-btn-secondary sg-btn-sm"
                     >
                       Copy Code
                     </button>
                     <button
                       type="button"
                       onClick={handleCopyInvite}
-                      style={styles.buttonSmall}
+                      className="sg-btn sg-btn-secondary sg-btn-sm"
                     >
-                      Copy Invite Link
+                      Copy WhatsApp Invite
                     </button>
                   </div>
                 </div>
               )}
+            </section>
 
-              {/* Member Chips */}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                {selectedTrip.members?.map((member) => (
-                  <span key={member} style={styles.memberChip}>
-                    {member}
-                    {member === selectedTrip.tripHeadName && (
-                      <span style={{ fontSize: "0.7rem", color: "#34d399" }}>
-                        (Head)
-                      </span>
-                    )}
-                    {isTripHead && !isLocked && member !== selectedTrip.tripHeadName && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMember(member)}
-                        title={`Remove ${member}`}
-                        style={styles.chipRemoveBtn}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-
-              {/* Add Member Form (Trip Head Only) */}
-              {isTripHead && !isLocked && (
-                <form
-                  onSubmit={handleAddMember}
-                  style={{
-                    display: "flex",
-                    gap: "8px",
-                    marginTop: "14px",
-                    alignItems: "center",
-                    flexWrap: "wrap"
-                  }}
-                >
-                  <input
-                    type="text"
-                    placeholder="Add a new member name..."
-                    value={newMemberName}
-                    onChange={(e) => setNewMemberName(e.target.value)}
-                    style={{
-                      ...styles.input,
-                      marginTop: 0,
-                      marginBottom: 0,
-                      flex: "1 1 180px"
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    style={styles.buttonSecondary}
-                  >
-                    + Add Member
-                  </button>
-                </form>
-              )}
-
-              {status && (
-                <p style={{ marginTop: "12px", color: "#34d399", marginBottom: 0 }}>
-                  {status}
-                </p>
-              )}
-            </div>
-
-            {isLocked ? (
-              <div
-                style={{
-                  ...styles.card,
-                  borderColor: "#b45309",
-                  backgroundColor: "#1c1917"
-                }}
-              >
+            {isLocked && (
+              <div className="sg-locked-banner">
                 <strong style={{ color: "#fde68a" }}>🔒 This trip is locked</strong>
-                <p style={{ margin: "6px 0 0", color: "#cbd5e1", fontSize: "0.9rem" }}>
-                  Adding, editing, deleting expenses, and changing members are disabled.
+                <p className="sg-muted" style={{ marginTop: "4px", color: "#e2e8f0" }}>
+                  Expenses and members are frozen.{" "}
                   {isTripHead
-                    ? " Click 'Unlock Trip' above if you need to make changes."
-                    : ` Ask ${selectedTrip.tripHeadName} to unlock it if changes are needed.`}
+                    ? "Click Unlock Trip above whenever you want to make edits."
+                    : `Ask ${selectedTrip.tripHeadName} to unlock it if changes are needed.`}
                 </p>
               </div>
-            ) : (
-              <div style={styles.card}>
-                <h3 style={{ marginTop: 0 }}>Add an Expense</h3>
-                <form onSubmit={handleAddExpense}>
-                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                    Description
-                    <input
-                      type="text"
-                      placeholder="e.g., Hotel booking, Lunch, Cab"
-                      value={expTitle}
-                      onChange={(e) => setExpTitle(e.target.value)}
-                      style={styles.input}
-                      required
-                    />
-                  </label>
+            )}
 
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                      gap: "12px"
-                    }}
-                  >
-                    <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                      Amount ({activeCurrency})
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="e.g., 1500"
-                        value={expAmount}
-                        onChange={(e) => setExpAmount(e.target.value)}
-                        style={styles.input}
-                        required
-                      />
-                    </label>
+            {/* Sub-Navigation Tabs */}
+            <nav className="sg-tabs" aria-label="Trip sections">
+              <button
+                type="button"
+                onClick={() => setActiveTab("overview")}
+                className={`sg-tab ${activeTab === "overview" ? "active" : ""}`}
+              >
+                Overview &amp; Settle
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("expenses")}
+                className={`sg-tab ${activeTab === "expenses" ? "active" : ""}`}
+              >
+                Expenses ({expenses.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("members")}
+                className={`sg-tab ${activeTab === "members" ? "active" : ""}`}
+              >
+                Members ({selectedTrip.members?.length || 0})
+              </button>
+            </nav>
 
-                    <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                      Category
-                      <select
-                        value={expCategory}
-                        onChange={(e) => setExpCategory(e.target.value)}
-                        style={styles.input}
-                      >
-                        {CATEGORIES.map((cat) => (
-                          <option key={cat.id} value={cat.id}>
-                            {cat.icon} {cat.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                    Paid By
-                    <select
-                      value={expPaidBy}
-                      onChange={(e) => setExpPaidBy(e.target.value)}
-                      style={styles.input}
-                    >
-                      {selectedTrip.members?.map((member) => (
-                        <option key={member} value={member}>
-                          {member}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {/* Custom Split Selector */}
-                  <div style={{ marginBottom: "16px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: "8px"
-                      }}
-                    >
-                      <span style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                        Split Among ({expSplitAmong.length}/{selectedTrip.members?.length || 0})
-                      </span>
-                      {!allMembersSelected && (
+            {/* TAB 1: Overview & Settle */}
+            {activeTab === "overview" && (
+              <>
+                <section className="sg-card">
+                  <div className="sg-card-header">
+                    <div>
+                      <h3 className="sg-card-title">Simplified Settlements</h3>
+                      <p className="sg-muted" style={{ marginTop: "2px" }}>
+                        Minimum payments required to square up the whole group.
+                      </p>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {isInrTrip && (
                         <button
                           type="button"
-                          onClick={() => setExpSplitAmong(selectedTrip.members || [])}
-                          style={styles.buttonSmall}
+                          onClick={openUpiEditor}
+                          className="sg-btn sg-btn-secondary sg-btn-sm"
                         >
-                          Select All
+                          {showUpiEditor ? "Close UPI IDs" : "UPI IDs"}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={handleCopyWhatsAppSummary}
+                        className="sg-btn sg-btn-secondary sg-btn-sm"
+                      >
+                        WhatsApp Summary
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        disabled={expenses.length === 0}
+                        className="sg-btn sg-btn-secondary sg-btn-sm"
+                      >
+                        Export CSV
+                      </button>
                     </div>
-
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                      {selectedTrip.members?.map((member) => {
-                        const active = expSplitAmong.includes(member);
-                        return (
-                          <button
-                            key={member}
-                            type="button"
-                            onClick={() =>
-                              setExpSplitAmong((prev) =>
-                                toggleMemberInList(prev, member)
-                              )
-                            }
-                            style={
-                              active
-                                ? styles.splitPillActive
-                                : styles.splitPillInactive
-                            }
-                          >
-                            {active ? "✓ " : "+ "}
-                            {member}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {expSplitAmong.length === 0 ? (
-                      <p style={{ margin: "8px 0 0", fontSize: "0.82rem", color: "#fca5a5" }}>
-                        Pick at least one person to split this expense with.
-                      </p>
-                    ) : parsedAddAmount > 0 ? (
-                      <p style={{ margin: "8px 0 0", fontSize: "0.82rem", color: "#94a3b8" }}>
-                        {formatMoney(parsedAddAmount / expSplitAmong.length, activeCurrency)}{" "}
-                        / person ({expSplitAmong.length}{" "}
-                        {expSplitAmong.length === 1 ? "person" : "people"})
-                      </p>
-                    ) : null}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={loading || expSplitAmong.length === 0}
-                    style={styles.buttonPrimary}
-                  >
-                    {loading
-                      ? "Saving..."
-                      : allMembersSelected
-                        ? "Add Expense (Split Equally)"
-                        : `Add Expense (Split Among ${expSplitAmong.length})`}
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* Category Breakdown Card */}
-            {categoryBreakdown.length > 0 && (
-              <div style={styles.card}>
-                <h3 style={{ marginTop: 0, marginBottom: "1rem" }}>
-                  Spending by Category
-                </h3>
-                {categoryBreakdown.map((cat) => {
-                  const pct =
-                    totalSpent > 0 ? Math.round((cat.amount / totalSpent) * 100) : 0;
-                  return (
-                    <div key={cat.id} style={{ marginBottom: "10px" }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: "0.88rem",
-                          marginBottom: "4px"
-                        }}
-                      >
-                        <span>
-                          {cat.icon} {cat.label}
-                        </span>
-                        <span style={{ color: "#cbd5e1" }}>
-                          <strong>{formatMoney(cat.amount, activeCurrency)}</strong>{" "}
-                          <span style={{ color: "#94a3b8" }}>({pct}%)</span>
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          height: "6px",
-                          backgroundColor: "#0f172a",
-                          borderRadius: "999px",
-                          overflow: "hidden"
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: "100%",
-                            backgroundColor: "#10b981",
-                            borderRadius: "999px"
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Simplified Settlements + UPI Quick-Pay + Share/Export Actions */}
-            <div style={styles.card}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "10px",
-                  flexWrap: "wrap",
-                  marginBottom: "1rem"
-                }}
-              >
-                <h3 style={{ margin: 0 }}>Simplified Settlements</h3>
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  {isInrTrip && (
-                    <button
-                      type="button"
-                      onClick={openUpiEditor}
-                      style={styles.buttonSmall}
-                    >
-                      {showUpiEditor ? "Close UPI IDs" : "UPI IDs"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleCopyWhatsAppSummary}
-                    style={styles.buttonSmall}
-                  >
-                    Copy WhatsApp Summary
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    disabled={expenses.length === 0}
-                    style={styles.buttonSmall}
-                  >
-                    Export CSV
-                  </button>
-                </div>
-              </div>
-
-              {/* Collapsible UPI IDs Editor (INR only) */}
-              {isInrTrip && showUpiEditor && (
-                <form onSubmit={handleSaveUpiIds} style={styles.upiPanel}>
-                  <p style={{ margin: "0 0 10px", fontSize: "0.85rem", color: "#94a3b8" }}>
-                    Add UPI IDs (e.g., <code style={{ color: "#cbd5e1" }}>name@okaxis</code> or{" "}
-                    <code style={{ color: "#cbd5e1" }}>number@ybl</code>) to enable one-tap{" "}
-                    <strong>Pay via UPI</strong> buttons below.
-                  </p>
-                  {selectedTrip.members?.map((member) => (
-                    <label
-                      key={member}
-                      style={{
-                        display: "block",
-                        fontSize: "0.85rem",
-                        color: "#cbd5e1"
-                      }}
-                    >
-                      {member}
-                      <input
-                        type="text"
-                        placeholder={`UPI ID for ${member} (optional)`}
-                        value={upiDrafts[member] || ""}
-                        onChange={(e) =>
-                          setUpiDrafts((prev) => ({
-                            ...prev,
-                            [member]: e.target.value
-                          }))
-                        }
-                        style={{ ...styles.input, marginBottom: "10px" }}
-                      />
-                    </label>
-                  ))}
-                  <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      style={styles.buttonPrimary}
-                    >
-                      {loading ? "Saving..." : "Save UPI IDs"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowUpiEditor(false)}
-                      style={styles.buttonSecondary}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {settlements.length === 0 ? (
-                <p style={{ color: "#34d399", marginBottom: 0 }}>
-                  Everyone is settled up!
-                </p>
-              ) : (
-                settlements.map((s, idx) => {
-                  const payeeUpi = isInrTrip ? savedUpiIds[s.to] : "";
-                  const upiUrl = payeeUpi
-                    ? buildUpiLink(
-                        payeeUpi,
-                        s.to,
-                        s.amount,
-                        `SettleGraph: ${selectedTrip.name}`
-                      )
-                    : "";
-
-                  return (
-                    <div key={idx} style={styles.rowItem}>
-                      <div>
-                        <span>
-                          <strong>{s.from}</strong> owes <strong>{s.to}</strong>{" "}
-                          <span style={{ color: "#34d399", fontWeight: "600" }}>
-                            {formatMoney(s.amount, activeCurrency)}
-                          </span>
-                        </span>
-                        {payeeUpi && (
-                          <div style={{ fontSize: "0.78rem", color: "#94a3b8", marginTop: "3px" }}>
-                            UPI: {payeeUpi}
+                  {/* UPI Editor */}
+                  {isInrTrip && showUpiEditor && (
+                    <form onSubmit={handleSaveUpiIds} className="sg-upi-panel">
+                      <p className="sg-muted" style={{ marginBottom: "0.9rem" }}>
+                        Save UPI IDs (e.g. <code style={{ color: "#e2e8f0" }}>name@okaxis</code>) to
+                        enable one-tap <strong>Pay via UPI</strong> buttons.
+                      </p>
+                      <div className="sg-form-row">
+                        {selectedTrip.members?.map((member) => (
+                          <div key={member} className="sg-field" style={{ marginBottom: "0.75rem" }}>
+                            <label className="sg-label">{member}</label>
+                            <input
+                              type="text"
+                              placeholder="name@upi (optional)"
+                              value={upiDrafts[member] || ""}
+                              onChange={(e) =>
+                                setUpiDrafts((prev) => ({
+                                  ...prev,
+                                  [member]: e.target.value
+                                }))
+                              }
+                              className="sg-input"
+                            />
                           </div>
-                        )}
+                        ))}
                       </div>
-
-                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                        {payeeUpi && (
-                          <>
-                            <a href={upiUrl} style={styles.buttonUpi}>
-                              Pay via UPI
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyUpi(s.to, payeeUpi)}
-                              style={styles.buttonSmall}
-                            >
-                              Copy UPI
-                            </button>
-                          </>
-                        )}
-                        {!isLocked && (
-                          <button
-                            onClick={() => handleSettleUp(s)}
-                            style={styles.buttonSecondary}
-                          >
-                            Mark Settled
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-
-              {isInrTrip && settlements.length > 0 && !showUpiEditor && Object.keys(savedUpiIds).length === 0 && (
-                <p style={{ margin: "10px 0 0", fontSize: "0.8rem", color: "#94a3b8" }}>
-                  Tip: Click <strong>UPI IDs</strong> above to enable one-tap UPI payments.
-                </p>
-              )}
-            </div>
-
-            <div style={styles.card}>
-              <h3 style={{ marginTop: 0 }}>Expense History ({expenses.length})</h3>
-              {expenses.length === 0 ? (
-                <p style={{ color: "#94a3b8", marginBottom: 0 }}>
-                  No expenses yet. Add your first expense above!
-                </p>
-              ) : (
-                expenses.map((exp) => {
-                  const catMeta = getCategoryMeta(exp.category);
-                  const splitList =
-                    exp.splitAmong && exp.splitAmong.length > 0
-                      ? exp.splitAmong
-                      : selectedTrip.members || [];
-                  const isFullSplit =
-                    selectedTrip.members &&
-                    splitList.length === selectedTrip.members.length &&
-                    selectedTrip.members.every((m) => splitList.includes(m));
-
-                  return editingExpenseId === exp.id ? (
-                    <form
-                      key={exp.id}
-                      onSubmit={(e) => handleSaveExpenseEdit(e, exp.id)}
-                      style={{
-                        backgroundColor: "#0f172a",
-                        border: "1px solid #10b981",
-                        borderRadius: "8px",
-                        padding: "1rem",
-                        marginBottom: "0.6rem"
-                      }}
-                    >
-                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                        Description
-                        <input
-                          type="text"
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          style={styles.input}
-                          required
-                        />
-                      </label>
-
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                          gap: "10px"
-                        }}
-                      >
-                        <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                          Amount ({activeCurrency})
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={editAmount}
-                            onChange={(e) => setEditAmount(e.target.value)}
-                            style={styles.input}
-                            required
-                          />
-                        </label>
-
-                        <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                          Category
-                          <select
-                            value={editCategory}
-                            onChange={(e) => setEditCategory(e.target.value)}
-                            style={styles.input}
-                          >
-                            {CATEGORIES.map((cat) => (
-                              <option key={cat.id} value={cat.id}>
-                                {cat.icon} {cat.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-
-                      <label style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                        Paid By
-                        <select
-                          value={editPaidBy}
-                          onChange={(e) => setEditPaidBy(e.target.value)}
-                          style={styles.input}
-                        >
-                          {selectedTrip.members?.map((member) => (
-                            <option key={member} value={member}>
-                              {member}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <div style={{ marginBottom: "14px" }}>
-                        <span
-                          style={{
-                            display: "block",
-                            fontSize: "0.85rem",
-                            color: "#cbd5e1",
-                            marginBottom: "6px"
-                          }}
-                        >
-                          Split Among ({editSplitAmong.length})
-                        </span>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                          {selectedTrip.members?.map((member) => {
-                            const active = editSplitAmong.includes(member);
-                            return (
-                              <button
-                                key={member}
-                                type="button"
-                                onClick={() =>
-                                  setEditSplitAmong((prev) =>
-                                    toggleMemberInList(prev, member)
-                                  )
-                                }
-                                style={
-                                  active
-                                    ? styles.splitPillActive
-                                    : styles.splitPillInactive
-                                }
-                              >
-                                {active ? "✓ " : "+ "}
-                                {member}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div style={{ display: "flex", gap: "8px" }}>
+                      <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
                         <button
                           type="submit"
-                          disabled={loading || editSplitAmong.length === 0}
-                          style={styles.buttonPrimary}
+                          disabled={loading}
+                          className="sg-btn sg-btn-primary sg-btn-sm"
                         >
-                          Save Changes
+                          {loading ? "Saving..." : "Save UPI IDs"}
                         </button>
                         <button
                           type="button"
-                          onClick={cancelEditingExpense}
-                          style={styles.buttonSecondary}
+                          onClick={() => setShowUpiEditor(false)}
+                          className="sg-btn sg-btn-ghost sg-btn-sm"
                         >
                           Cancel
                         </button>
                       </div>
                     </form>
+                  )}
+
+                  {settlements.length === 0 ? (
+                    <div className="sg-empty">
+                      <div className="sg-empty-icon">🎉</div>
+                      <p style={{ margin: 0, color: "#34d399", fontWeight: 700 }}>
+                        Everyone is settled up!
+                      </p>
+                      {!isLocked && nonSettlementExpenses.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAddExpenseModal(true)}
+                          className="sg-btn sg-btn-primary sg-btn-sm"
+                          style={{ marginTop: "1rem" }}
+                        >
+                          + Log First Expense
+                        </button>
+                      )}
+                    </div>
                   ) : (
-                    <div key={exp.id} style={styles.rowItem}>
-                      <div>
-                        <strong>{exp.title}</strong>
-                        {!exp.isSettlement && (
-                          <span style={styles.badgeCategory}>
-                            {catMeta.icon} {catMeta.label}
-                          </span>
-                        )}
-                        <div style={{ fontSize: "0.85rem", color: "#94a3b8", marginTop: "3px" }}>
-                          Paid by {exp.paidBy}
-                          {!exp.isSettlement && (
-                            <span>
-                              {" "}
-                              •{" "}
-                              {isFullSplit
-                                ? "Split equally (all)"
-                                : `Split: ${splitList.join(", ")}`}
+                    settlements.map((s, idx) => {
+                      const payeeUpi = isInrTrip ? savedUpiIds[s.to] : "";
+                      const upiUrl = payeeUpi
+                        ? buildUpiLink(
+                            payeeUpi,
+                            s.to,
+                            s.amount,
+                            `SettleGraph: ${selectedTrip.name}`
+                          )
+                        : "";
+
+                      return (
+                        <div key={idx} className="sg-row">
+                          <div className="sg-settlement-flow">
+                            <Avatar name={s.from} size={32} />
+                            <div>
+                              <div style={{ fontSize: "0.94rem" }}>
+                                <strong>{s.from}</strong>{" "}
+                                <span style={{ color: "#64748b" }}>→</span>{" "}
+                                <strong>{s.to}</strong>
+                              </div>
+                              <div className="sg-money accent">
+                                {formatMoney(s.amount, activeCurrency)}
+                              </div>
+                              {payeeUpi && (
+                                <div className="sg-muted" style={{ fontSize: "0.76rem" }}>
+                                  UPI: {payeeUpi}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            {payeeUpi && (
+                              <>
+                                <a href={upiUrl} className="sg-btn sg-btn-primary sg-btn-sm">
+                                  Pay via UPI
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyUpi(s.to, payeeUpi)}
+                                  className="sg-btn sg-btn-secondary sg-btn-sm"
+                                >
+                                  Copy UPI
+                                </button>
+                              </>
+                            )}
+                            {!isLocked && (
+                              <button
+                                type="button"
+                                onClick={() => handleSettleUp(s)}
+                                className="sg-btn sg-btn-secondary sg-btn-sm"
+                              >
+                                Mark Settled
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {isInrTrip &&
+                    settlements.length > 0 &&
+                    !showUpiEditor &&
+                    Object.keys(savedUpiIds).length === 0 && (
+                      <p className="sg-muted" style={{ marginTop: "0.9rem", fontSize: "0.8rem" }}>
+                        Tip: Click <strong>UPI IDs</strong> above to unlock one-tap UPI payments.
+                      </p>
+                    )}
+                </section>
+
+                {/* Spending by Category */}
+                {categoryBreakdown.length > 0 && (
+                  <section className="sg-card">
+                    <div className="sg-card-header">
+                      <h3 className="sg-card-title">Spending by Category</h3>
+                      <span className="sg-muted">
+                        {formatMoney(totalSpent, activeCurrency)} total
+                      </span>
+                    </div>
+
+                    {categoryBreakdown.map((cat) => {
+                      const pct =
+                        totalSpent > 0 ? Math.round((cat.amount / totalSpent) * 100) : 0;
+                      return (
+                        <div key={cat.id} className="sg-cat-row">
+                          <div className="sg-cat-head">
+                            <span style={{ fontWeight: 600 }}>
+                              {cat.icon} {cat.label}
                             </span>
+                            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                              <strong>{formatMoney(cat.amount, activeCurrency)}</strong>{" "}
+                              <span style={{ color: "#94a3b8" }}>({pct}%)</span>
+                            </span>
+                          </div>
+                          <div className="sg-bar-track">
+                            <div
+                              className="sg-bar-fill"
+                              style={{ width: `${pct}%`, backgroundColor: cat.color }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+              </>
+            )}
+
+            {/* TAB 2: Expense History */}
+            {activeTab === "expenses" && (
+              <section className="sg-card">
+                <div className="sg-card-header">
+                  <div>
+                    <h3 className="sg-card-title">Expense History</h3>
+                    <p className="sg-muted" style={{ marginTop: "2px" }}>
+                      {expenses.length} recorded {expenses.length === 1 ? "entry" : "entries"}
+                    </p>
+                  </div>
+                  {!isLocked && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddExpenseModal(true)}
+                      className="sg-btn sg-btn-primary sg-btn-sm"
+                    >
+                      + Add Expense
+                    </button>
+                  )}
+                </div>
+
+                {expenses.length === 0 ? (
+                  <div className="sg-empty">
+                    <div className="sg-empty-icon">🧾</div>
+                    <p className="sg-muted">No expenses logged yet.</p>
+                  </div>
+                ) : (
+                  expenses.map((exp) => {
+                    const catMeta = getCategoryMeta(exp.category);
+                    const splitList =
+                      exp.splitAmong && exp.splitAmong.length > 0
+                        ? exp.splitAmong
+                        : selectedTrip.members || [];
+                    const isFullSplit =
+                      selectedTrip.members &&
+                      splitList.length === selectedTrip.members.length &&
+                      selectedTrip.members.every((m) => splitList.includes(m));
+
+                    return editingExpenseId === exp.id ? (
+                      <form
+                        key={exp.id}
+                        onSubmit={(e) => handleSaveExpenseEdit(e, exp.id)}
+                        className="sg-upi-panel"
+                        style={{ borderColor: "rgba(16, 185, 129, 0.55)" }}
+                      >
+                        <div className="sg-field">
+                          <label className="sg-label">Description</label>
+                          <input
+                            type="text"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            className="sg-input"
+                            required
+                          />
+                        </div>
+
+                        <div className="sg-form-row">
+                          <div className="sg-field">
+                            <label className="sg-label">Amount ({activeCurrency})</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editAmount}
+                              onChange={(e) => setEditAmount(e.target.value)}
+                              className="sg-input"
+                              required
+                            />
+                          </div>
+
+                          <div className="sg-field">
+                            <label className="sg-label">Category</label>
+                            <select
+                              value={editCategory}
+                              onChange={(e) => setEditCategory(e.target.value)}
+                              className="sg-select"
+                            >
+                              {CATEGORIES.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.icon} {cat.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="sg-field">
+                          <label className="sg-label">Paid By</label>
+                          <select
+                            value={editPaidBy}
+                            onChange={(e) => setEditPaidBy(e.target.value)}
+                            className="sg-select"
+                          >
+                            {selectedTrip.members?.map((member) => (
+                              <option key={member} value={member}>
+                                {member}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="sg-field">
+                          <label className="sg-label">
+                            Split Among ({editSplitAmong.length})
+                          </label>
+                          <div className="sg-pills">
+                            {selectedTrip.members?.map((member) => {
+                              const active = editSplitAmong.includes(member);
+                              return (
+                                <button
+                                  key={member}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditSplitAmong((prev) =>
+                                      toggleMemberInList(prev, member)
+                                    )
+                                  }
+                                  className={`sg-split-pill ${
+                                    active ? "active" : "inactive"
+                                  }`}
+                                >
+                                  {active ? "✓ " : "+ "}
+                                  {member}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <button
+                            type="submit"
+                            disabled={loading || editSplitAmong.length === 0}
+                            className="sg-btn sg-btn-primary sg-btn-sm"
+                          >
+                            Save Changes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditingExpense}
+                            className="sg-btn sg-btn-ghost sg-btn-sm"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div key={exp.id} className="sg-row">
+                        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                          <span
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: 10,
+                              display: "grid",
+                              placeItems: "center",
+                              fontSize: "1.1rem",
+                              background: exp.isSettlement
+                                ? "rgba(16, 185, 129, 0.16)"
+                                : "rgba(30, 41, 59, 0.85)",
+                              border: "1px solid rgba(148, 163, 184, 0.16)",
+                              flexShrink: 0
+                            }}
+                          >
+                            {exp.isSettlement ? "🤝" : catMeta.icon}
+                          </span>
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <strong>{exp.title}</strong>
+                              {!exp.isSettlement && (
+                                <span className="sg-badge sg-badge-cat">
+                                  {catMeta.label}
+                                </span>
+                              )}
+                            </div>
+                            <div className="sg-muted" style={{ fontSize: "0.8rem", marginTop: "2px" }}>
+                              Paid by <strong style={{ color: "#cbd5e1" }}>{exp.paidBy}</strong>
+                              {!exp.isSettlement && (
+                                <span>
+                                  {" "}
+                                  •{" "}
+                                  {isFullSplit
+                                    ? "Split equally (all)"
+                                    : `Split: ${splitList.join(", ")}`}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                          <span className={`sg-money ${exp.isSettlement ? "accent" : ""}`}>
+                            {formatMoney(exp.amount, activeCurrency)}
+                          </span>
+
+                          {isTripHead && !isLocked && (
+                            <div style={{ display: "flex", gap: "6px" }}>
+                              {!exp.isSettlement && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditingExpense(exp)}
+                                  className="sg-btn sg-btn-secondary sg-btn-sm"
+                                >
+                                  Edit
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpense(exp)}
+                                className="sg-btn sg-btn-danger sg-btn-sm"
+                              >
+                                Delete
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
+                    );
+                  })
+                )}
+              </section>
+            )}
 
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "10px",
-                          flexWrap: "wrap"
-                        }}
-                      >
-                        <strong
-                          style={{ color: exp.isSettlement ? "#34d399" : "#f8fafc" }}
+            {/* TAB 3: Members */}
+            {activeTab === "members" && (
+              <section className="sg-card">
+                <div className="sg-card-header">
+                  <div>
+                    <h3 className="sg-card-title">
+                      Trip Members ({selectedTrip.members?.length || 0})
+                    </h3>
+                    <p className="sg-muted" style={{ marginTop: "2px" }}>
+                      Friends can also join directly using code{" "}
+                      <strong style={{ color: "#34d399" }}>{selectedTrip.joinCode}</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="sg-pills" style={{ marginBottom: "1.25rem" }}>
+                  {selectedTrip.members?.map((member) => (
+                    <span key={member} className="sg-member-chip">
+                      <Avatar name={member} size={24} />
+                      <span>{member}</span>
+                      {member === selectedTrip.tripHeadName && (
+                        <span className="sg-badge sg-badge-live" style={{ padding: "1px 7px" }}>
+                          Head
+                        </span>
+                      )}
+                      {isTripHead && !isLocked && member !== selectedTrip.tripHeadName && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(member)}
+                          title={`Remove ${member}`}
+                          className="sg-chip-remove"
                         >
-                          {formatMoney(exp.amount, activeCurrency)}
-                        </strong>
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
 
-                        {isTripHead && !isLocked && (
-                          <div style={{ display: "flex", gap: "6px" }}>
-                            {!exp.isSettlement && (
-                              <button
-                                onClick={() => startEditingExpense(exp)}
-                                style={styles.buttonSmall}
-                              >
-                                Edit
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleDeleteExpense(exp)}
-                              style={styles.buttonDangerSmall}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                {isTripHead && !isLocked && (
+                  <form
+                    onSubmit={handleAddMember}
+                    style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}
+                  >
+                    <input
+                      type="text"
+                      placeholder="Add a member manually (e.g. Rohan)..."
+                      value={newMemberName}
+                      onChange={(e) => setNewMemberName(e.target.value)}
+                      className="sg-input"
+                      style={{ flex: "1 1 200px" }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading || !newMemberName.trim()}
+                      className="sg-btn sg-btn-primary"
+                    >
+                      + Add Member
+                    </button>
+                  </form>
+                )}
+              </section>
+            )}
           </>
         )}
-      </div>
+      </main>
+
+      {/* Add Expense Modal */}
+      {showAddExpenseModal && selectedTrip && !isLocked && (
+        <div
+          className="sg-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddExpenseModal(false);
+          }}
+        >
+          <div className="sg-modal">
+            <div className="sg-card-header">
+              <h3 className="sg-card-title" style={{ fontSize: "1.18rem" }}>
+                Add an Expense
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddExpenseModal(false)}
+                className="sg-btn sg-btn-ghost sg-btn-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleAddExpense}>
+              <div className="sg-field">
+                <label className="sg-label">Description</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Hotel booking, Cafe lunch, Cab"
+                  value={expTitle}
+                  onChange={(e) => setExpTitle(e.target.value)}
+                  className="sg-input"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div className="sg-form-row">
+                <div className="sg-field">
+                  <label className="sg-label">Amount ({activeCurrency})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    placeholder="e.g. 1500"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    className="sg-input"
+                    required
+                  />
+                </div>
+
+                <div className="sg-field">
+                  <label className="sg-label">Category</label>
+                  <select
+                    value={expCategory}
+                    onChange={(e) => setExpCategory(e.target.value)}
+                    className="sg-select"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.icon} {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="sg-field">
+                <label className="sg-label">Paid By</label>
+                <select
+                  value={expPaidBy}
+                  onChange={(e) => setExpPaidBy(e.target.value)}
+                  className="sg-select"
+                >
+                  {selectedTrip.members?.map((member) => (
+                    <option key={member} value={member}>
+                      {member}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sg-field">
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "8px"
+                  }}
+                >
+                  <label className="sg-label" style={{ marginBottom: 0 }}>
+                    Split Among ({expSplitAmong.length}/{selectedTrip.members?.length || 0})
+                  </label>
+                  {!allMembersSelected && (
+                    <button
+                      type="button"
+                      onClick={() => setExpSplitAmong(selectedTrip.members || [])}
+                      className="sg-btn sg-btn-ghost sg-btn-sm"
+                    >
+                      Select All
+                    </button>
+                  )}
+                </div>
+
+                <div className="sg-pills">
+                  {selectedTrip.members?.map((member) => {
+                    const active = expSplitAmong.includes(member);
+                    return (
+                      <button
+                        key={member}
+                        type="button"
+                        onClick={() =>
+                          setExpSplitAmong((prev) =>
+                            toggleMemberInList(prev, member)
+                          )
+                        }
+                        className={`sg-split-pill ${active ? "active" : "inactive"}`}
+                      >
+                        {active ? "✓ " : "+ "}
+                        {member}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {expSplitAmong.length === 0 ? (
+                  <p style={{ margin: "8px 0 0", fontSize: "0.8rem", color: "#fca5a5" }}>
+                    Select at least one member.
+                  </p>
+                ) : parsedAddAmount > 0 ? (
+                  <p className="sg-muted" style={{ marginTop: "8px", fontSize: "0.82rem" }}>
+                    <strong style={{ color: "#34d399" }}>
+                      {formatMoney(parsedAddAmount / expSplitAmong.length, activeCurrency)}
+                    </strong>{" "}
+                    per person ({expSplitAmong.length}{" "}
+                    {expSplitAmong.length === 1 ? "person" : "people"})
+                  </p>
+                ) : null}
+              </div>
+
+              <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", marginTop: "1.25rem" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddExpenseModal(false)}
+                  className="sg-btn sg-btn-ghost"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading || expSplitAmong.length === 0}
+                  className="sg-btn sg-btn-primary"
+                >
+                  {loading
+                    ? "Saving..."
+                    : allMembersSelected
+                      ? "Save Expense (Equal Split)"
+                      : `Save (Split Among ${expSplitAmong.length})`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Toast Notification */}
+      {toast && (
+        <div className={`sg-toast ${toast.type === "error" ? "error" : ""}`}>
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            className="sg-toast-close"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </div>
   );
 }
