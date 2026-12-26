@@ -5,12 +5,24 @@ import {
   addDoc,
   getDocs,
   query,
+  where,
   orderBy,
   doc,
   updateDoc,
-  deleteDoc
+  deleteDoc,
+  arrayUnion
 } from "firebase/firestore";
 import { auth, googleProvider, db } from "./firebase";
+
+// Generates a 6-character uppercase join code (avoids confusing 0/O and 1/I)
+function generateJoinCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
 
 // Loads every ISO 4217 currency supported by the browser
 function getAllCurrencies() {
@@ -106,6 +118,12 @@ function App() {
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [expenses, setExpenses] = useState([]);
 
+  // Join trip state (auto-fills if opened via ?join=CODE link)
+  const [joinCodeInput, setJoinCodeInput] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get("join") || "").trim().toUpperCase();
+  });
+
   // Trip form state
   const [tripName, setTripName] = useState("");
   const [tripCurrency, setTripCurrency] = useState("INR");
@@ -130,7 +148,7 @@ function App() {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
-        loadTrips();
+        loadTrips(currentUser);
       } else {
         setTrips([]);
         setSelectedTrip(null);
@@ -153,11 +171,32 @@ function App() {
     setStatus("Signed out.");
   };
 
-  const loadTrips = async () => {
+  // Loads ONLY trips where the signed-in user is a member or the Trip Head
+  const loadTrips = async (currentUser = user) => {
+    if (!currentUser) return;
     try {
-      const q = query(collection(db, "trips"), orderBy("createdAt", "desc"));
-      const snapshot = await getDocs(q);
-      const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const tripsRef = collection(db, "trips");
+      const byUidQuery = query(
+        tripsRef,
+        where("memberUids", "array-contains", currentUser.uid)
+      );
+      const byHeadEmailQuery = query(
+        tripsRef,
+        where("tripHeadEmail", "==", currentUser.email)
+      );
+
+      const [uidSnap, headSnap] = await Promise.all([
+        getDocs(byUidQuery),
+        getDocs(byHeadEmailQuery)
+      ]);
+
+      const tripMap = new Map();
+      uidSnap.docs.forEach((d) => tripMap.set(d.id, { id: d.id, ...d.data() }));
+      headSnap.docs.forEach((d) => tripMap.set(d.id, { id: d.id, ...d.data() }));
+
+      const data = Array.from(tripMap.values()).sort((a, b) =>
+        (b.createdAt || "").localeCompare(a.createdAt || "")
+      );
       setTrips(data);
     } catch (err) {
       setStatus("Could not load trips: " + err.message);
@@ -179,12 +218,32 @@ function App() {
   };
 
   const openTrip = (trip) => {
-    setSelectedTrip(trip);
-    setExpPaidBy(trip.members?.[0] || "");
+    let tripToOpen = trip;
+
+    // Auto-upgrade older trips (created before joinCode/memberUids existed)
+    if (
+      user &&
+      (trip.tripHeadEmail === user.email || trip.tripHeadUid === user.uid) &&
+      (!trip.joinCode ||
+        !Array.isArray(trip.memberUids) ||
+        !trip.memberUids.includes(user.uid))
+    ) {
+      const patch = {
+        joinCode: trip.joinCode || generateJoinCode(),
+        tripHeadUid: trip.tripHeadUid || user.uid,
+        memberUids: Array.from(new Set([...(trip.memberUids || []), user.uid]))
+      };
+      tripToOpen = { ...trip, ...patch };
+      updateDoc(doc(db, "trips", trip.id), patch).catch(() => {});
+      setTrips((prev) => prev.map((t) => (t.id === trip.id ? tripToOpen : t)));
+    }
+
+    setSelectedTrip(tripToOpen);
+    setExpPaidBy(tripToOpen.members?.[0] || "");
     setEditingExpenseId(null);
     setNewMemberName("");
     setStatus("");
-    loadExpenses(trip.id);
+    loadExpenses(tripToOpen.id);
   };
 
   const syncSelectedTrip = (updatedFields) => {
@@ -198,7 +257,7 @@ function App() {
 
   const handleCreateTrip = async (e) => {
     e.preventDefault();
-    if (!tripName.trim()) return;
+    if (!tripName.trim() || !user) return;
 
     setLoading(true);
     try {
@@ -209,25 +268,126 @@ function App() {
 
       const headName = user.displayName || user.email;
       const allMembers = Array.from(new Set([headName, ...extraMembers]));
+      const joinCode = generateJoinCode();
 
       await addDoc(collection(db, "trips"), {
         name: tripName.trim(),
         currency: tripCurrency,
+        tripHeadUid: user.uid,
         tripHeadEmail: user.email,
         tripHeadName: headName,
+        memberUids: [user.uid],
+        memberEmails: [user.email],
         members: allMembers,
+        joinCode,
         isLocked: false,
         createdAt: new Date().toISOString()
       });
 
       setTripName("");
       setMembersInput("");
-      setStatus("Trip created!");
-      loadTrips();
+      setStatus(`Trip created! Share join code: ${joinCode}`);
+      loadTrips(user);
     } catch (err) {
       setStatus("Error creating trip: " + err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleJoinTrip = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code) return;
+
+    setLoading(true);
+    try {
+      const q = query(collection(db, "trips"), where("joinCode", "==", code));
+      const snapshot = await getDocs(q);
+
+      if (snapshot.empty) {
+        setStatus(`No trip found with code "${code}". Check the code and try again.`);
+        return;
+      }
+
+      const tripDoc = snapshot.docs[0];
+      const tripData = { id: tripDoc.id, ...tripDoc.data() };
+
+      const alreadyMember =
+        (Array.isArray(tripData.memberUids) &&
+          tripData.memberUids.includes(user.uid)) ||
+        tripData.tripHeadEmail === user.email;
+
+      if (alreadyMember) {
+        setJoinCodeInput("");
+        window.history.replaceState({}, "", window.location.pathname);
+        openTrip(tripData);
+        setStatus("You're already a member of this trip.");
+        return;
+      }
+
+      if (tripData.isLocked) {
+        setStatus("This trip is locked by the Trip Head and cannot accept new members.");
+        return;
+      }
+
+      const joinName = user.displayName || user.email.split("@")[0];
+      const existingMembers = tripData.members || [];
+      const nameAlreadyListed = existingMembers.some(
+        (m) => m.toLowerCase() === joinName.toLowerCase()
+      );
+      const updatedMembers = nameAlreadyListed
+        ? existingMembers
+        : [...existingMembers, joinName];
+
+      await updateDoc(doc(db, "trips", tripDoc.id), {
+        memberUids: arrayUnion(user.uid),
+        memberEmails: arrayUnion(user.email),
+        members: updatedMembers
+      });
+
+      const updatedTrip = {
+        ...tripData,
+        memberUids: Array.from(new Set([...(tripData.memberUids || []), user.uid])),
+        memberEmails: Array.from(
+          new Set([...(tripData.memberEmails || []), user.email])
+        ),
+        members: updatedMembers
+      };
+
+      setJoinCodeInput("");
+      window.history.replaceState({}, "", window.location.pathname);
+      await loadTrips(user);
+      openTrip(updatedTrip);
+      setStatus(`Joined "${tripData.name}"!`);
+    } catch (err) {
+      setStatus("Error joining trip: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyCode = async () => {
+    if (!selectedTrip?.joinCode) return;
+    try {
+      await navigator.clipboard.writeText(selectedTrip.joinCode);
+      setStatus(`Join code ${selectedTrip.joinCode} copied!`);
+    } catch {
+      setStatus(`Join code: ${selectedTrip.joinCode}`);
+    }
+  };
+
+  const handleCopyInvite = async () => {
+    if (!selectedTrip?.joinCode) return;
+    const inviteUrl = `${window.location.origin}/?join=${selectedTrip.joinCode}`;
+    const text = `Join "${selectedTrip.name}" on SettleGraph!\nLink: ${inviteUrl}\nJoin Code: ${selectedTrip.joinCode}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Invite link & code copied! Paste it in WhatsApp.");
+    } catch {
+      setStatus(`Share code: ${selectedTrip.joinCode}`);
     }
   };
 
@@ -286,7 +446,10 @@ function App() {
   // --- Trip Head Controls ---
 
   const isTripHead = Boolean(
-    user && selectedTrip && user.email === selectedTrip.tripHeadEmail
+    user &&
+      selectedTrip &&
+      (user.uid === selectedTrip.tripHeadUid ||
+        user.email === selectedTrip.tripHeadEmail)
   );
   const isLocked = Boolean(selectedTrip?.isLocked);
 
@@ -528,6 +691,19 @@ function App() {
       marginLeft: "8px",
       verticalAlign: "middle"
     },
+    joinCodeBox: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: "10px",
+      backgroundColor: "#0f172a",
+      border: "1px dashed #334155",
+      borderRadius: "8px",
+      padding: "10px 12px",
+      marginTop: "12px",
+      marginBottom: "12px"
+    },
     memberChip: {
       display: "inline-flex",
       alignItems: "center",
@@ -623,7 +799,9 @@ function App() {
           <div style={{ ...styles.card, textAlign: "center", padding: "3rem 1.5rem" }}>
             <h2 style={{ marginTop: 0 }}>Welcome to SettleGraph</h2>
             <p style={{ color: "#94a3b8", marginBottom: "1.5rem" }}>
-              Sign in with Google to create trips and manage shared expenses.
+              {joinCodeInput
+                ? `Sign in with Google to join trip code ${joinCodeInput}.`
+                : "Sign in with Google to create trips, join with a code, and manage shared expenses."}
             </p>
             <button onClick={handleLogin} style={styles.buttonPrimary}>
               Sign in with Google
@@ -631,53 +809,44 @@ function App() {
           </div>
         ) : !selectedTrip ? (
           <>
+            {/* Join a Trip Card */}
             <div style={styles.card}>
-              <p style={{ margin: "0 0 1rem", color: "#cbd5e1" }}>
+              <p style={{ margin: "0 0 1rem", color: "#cbd5e1", fontSize: "0.9rem" }}>
                 Signed in as <strong>{user.displayName}</strong> ({user.email})
               </p>
 
-              <h3 style={{ marginTop: 0 }}>Create a New Trip</h3>
-              <form onSubmit={handleCreateTrip}>
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Trip Name
-                  <input
-                    type="text"
-                    placeholder="e.g., Kasol - Manali Trip"
-                    value={tripName}
-                    onChange={(e) => setTripName(e.target.value)}
-                    style={styles.input}
-                    required
-                  />
-                </label>
+              <h3 style={{ marginTop: 0, marginBottom: "6px" }}>Join a Trip with Code</h3>
+              <p style={{ margin: "0 0 12px", fontSize: "0.85rem", color: "#94a3b8" }}>
+                Got a 6-character code from a friend? Enter it below to join their group.
+              </p>
 
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Currency ({allCurrencies.length} supported)
-                  <select
-                    value={tripCurrency}
-                    onChange={(e) => setTripCurrency(e.target.value)}
-                    style={styles.input}
-                  >
-                    {allCurrencies.map(({ code, name }) => (
-                      <option key={code} value={code}>
-                        {code} — {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
-                  Other Members (comma separated)
-                  <input
-                    type="text"
-                    placeholder="e.g., Suyog, Aniket, Hriday"
-                    value={membersInput}
-                    onChange={(e) => setMembersInput(e.target.value)}
-                    style={styles.input}
-                  />
-                </label>
-
+              <form
+                onSubmit={handleJoinTrip}
+                style={{
+                  display: "flex",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                  alignItems: "center"
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder="Enter code (e.g., K7M9P2)"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  maxLength={8}
+                  style={{
+                    ...styles.input,
+                    marginTop: 0,
+                    marginBottom: 0,
+                    flex: "1 1 180px",
+                    letterSpacing: "2px",
+                    fontWeight: "600",
+                    textTransform: "uppercase"
+                  }}
+                />
                 <button type="submit" disabled={loading} style={styles.buttonPrimary}>
-                  {loading ? "Creating..." : "Create Trip"}
+                  {loading ? "Joining..." : "Join Trip"}
                 </button>
               </form>
 
@@ -688,14 +857,15 @@ function App() {
               )}
             </div>
 
+            {/* Your Private Trips Card */}
             <div style={styles.card}>
               <h3 style={{ marginTop: 0 }}>Your Trips ({trips.length})</h3>
               <p style={{ fontSize: "0.85rem", color: "#94a3b8", marginTop: 0 }}>
-                Click a trip to add expenses and view simplified debts.
+                Only trips you created or joined appear here.
               </p>
               {trips.length === 0 ? (
                 <p style={{ color: "#94a3b8", marginBottom: 0 }}>
-                  No trips yet. Create your first trip above!
+                  No trips yet. Join a trip above or create a new one below!
                 </p>
               ) : (
                 trips.map((trip) => (
@@ -733,6 +903,54 @@ function App() {
                 ))
               )}
             </div>
+
+            {/* Create a New Trip Card */}
+            <div style={styles.card}>
+              <h3 style={{ marginTop: 0 }}>Create a New Trip</h3>
+              <form onSubmit={handleCreateTrip}>
+                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                  Trip Name
+                  <input
+                    type="text"
+                    placeholder="e.g., Kasol - Manali Trip"
+                    value={tripName}
+                    onChange={(e) => setTripName(e.target.value)}
+                    style={styles.input}
+                    required
+                  />
+                </label>
+
+                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                  Currency ({allCurrencies.length} supported)
+                  <select
+                    value={tripCurrency}
+                    onChange={(e) => setTripCurrency(e.target.value)}
+                    style={styles.input}
+                  >
+                    {allCurrencies.map(({ code, name }) => (
+                      <option key={code} value={code}>
+                        {code} — {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label style={{ fontSize: "0.9rem", color: "#cbd5e1" }}>
+                  Other Members (optional, comma separated)
+                  <input
+                    type="text"
+                    placeholder="e.g., Suyog, Aniket, Hriday"
+                    value={membersInput}
+                    onChange={(e) => setMembersInput(e.target.value)}
+                    style={styles.input}
+                  />
+                </label>
+
+                <button type="submit" disabled={loading} style={styles.buttonPrimary}>
+                  {loading ? "Creating..." : "Create Trip"}
+                </button>
+              </form>
+            </div>
           </>
         ) : (
           <>
@@ -751,6 +969,7 @@ function App() {
                   setSelectedTrip(null);
                   setEditingExpenseId(null);
                   setStatus("");
+                  loadTrips(user);
                 }}
                 style={styles.buttonSecondary}
               >
@@ -790,7 +1009,7 @@ function App() {
                 </span>
               </div>
 
-              <p style={{ margin: "8px 0 10px", color: "#94a3b8", fontSize: "0.85rem" }}>
+              <p style={{ margin: "8px 0 0", color: "#94a3b8", fontSize: "0.85rem" }}>
                 Trip Head: <strong style={{ color: "#e2e8f0" }}>{selectedTrip.tripHeadName}</strong>
                 {isTripHead && (
                   <span style={{ color: "#34d399", marginLeft: "6px" }}>
@@ -798,6 +1017,42 @@ function App() {
                   </span>
                 )}
               </p>
+
+              {/* Shareable Join Code Bar */}
+              {selectedTrip.joinCode && (
+                <div style={styles.joinCodeBox}>
+                  <div>
+                    <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
+                      Join Code:{" "}
+                    </span>
+                    <strong
+                      style={{
+                        fontSize: "1.05rem",
+                        letterSpacing: "2px",
+                        color: "#34d399"
+                      }}
+                    >
+                      {selectedTrip.joinCode}
+                    </strong>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      style={styles.buttonSmall}
+                    >
+                      Copy Code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyInvite}
+                      style={styles.buttonSmall}
+                    >
+                      Copy Invite Link
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Member Chips */}
               <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
@@ -831,7 +1086,8 @@ function App() {
                     display: "flex",
                     gap: "8px",
                     marginTop: "14px",
-                    alignItems: "center"
+                    alignItems: "center",
+                    flexWrap: "wrap"
                   }}
                 >
                   <input
@@ -839,7 +1095,12 @@ function App() {
                     placeholder="Add a new member name..."
                     value={newMemberName}
                     onChange={(e) => setNewMemberName(e.target.value)}
-                    style={{ ...styles.input, marginTop: 0, marginBottom: 0, flex: 1 }}
+                    style={{
+                      ...styles.input,
+                      marginTop: 0,
+                      marginBottom: 0,
+                      flex: "1 1 180px"
+                    }}
                   />
                   <button
                     type="submit"
