@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 import {
   collection,
@@ -25,6 +25,48 @@ const CATEGORIES = [
   { id: "Other", label: "Other", icon: "📦", color: "#34d399" }
 ];
 
+const BG_PRESETS = [
+  {
+    id: "midnight",
+    label: "Pure Black",
+    css: "radial-gradient(ellipse 75% 45% at 50% -10%, rgba(16, 185, 129, 0.14), transparent 65%), #050507"
+  },
+  {
+    id: "emerald",
+    label: "Obsidian Glow",
+    css: "radial-gradient(ellipse 80% 50% at 20% 0%, rgba(16, 185, 129, 0.22), transparent 60%), radial-gradient(ellipse 60% 45% at 85% 15%, rgba(20, 184, 166, 0.14), transparent 55%), #090c10"
+  },
+  {
+    id: "ember",
+    label: "Warm Ember",
+    css: "radial-gradient(ellipse 80% 50% at 20% -5%, rgba(245, 158, 11, 0.2), transparent 60%), radial-gradient(ellipse 60% 50% at 85% 20%, rgba(239, 68, 68, 0.16), transparent 60%), #0d090a"
+  },
+  {
+    id: "nebula",
+    label: "Violet Dusk",
+    css: "radial-gradient(ellipse 80% 50% at 25% 0%, rgba(139, 92, 246, 0.24), transparent 60%), radial-gradient(ellipse 60% 45% at 85% 20%, rgba(236, 72, 153, 0.15), transparent 58%), #090812"
+  },
+  {
+    id: "forest",
+    label: "Pine Night",
+    css: "linear-gradient(155deg, #061812 0%, #091310 50%, #050a08 100%)"
+  },
+  {
+    id: "ocean",
+    label: "Deep Ocean",
+    css: "radial-gradient(ellipse 80% 50% at 50% -15%, rgba(16, 185, 129, 0.18), transparent 65%), radial-gradient(ellipse 55% 40% at 92% 10%, rgba(6, 182, 212, 0.14), transparent 60%), #070b14"
+  }
+];
+
+const DEFAULT_BG = {
+  type: "preset",
+  presetId: "midnight",
+  color: "#111318",
+  imageUrl: "",
+  overlay: 0.45,
+  blur: 0
+};
+
 const AVATAR_COLORS = [
   "#34d399",
   "#38bdf8",
@@ -34,6 +76,48 @@ const AVATAR_COLORS = [
   "#fb7185",
   "#2dd4bf"
 ];
+
+function getBgStorageKey(uid) {
+  return `settlegraph_bg_${uid || "guest"}`;
+}
+
+function loadSavedBg(uid) {
+  try {
+    const raw = localStorage.getItem(getBgStorageKey(uid));
+    if (!raw) return DEFAULT_BG;
+    return { ...DEFAULT_BG, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_BG;
+  }
+}
+
+function compressImageToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const maxDim = 1600;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL("image/jpeg", 0.78));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Could not read image file."));
+    };
+    img.src = objectUrl;
+  });
+}
 
 function getCategoryMeta(catId) {
   return CATEGORIES.find((c) => c.id === catId) || CATEGORIES[CATEGORIES.length - 1];
@@ -209,35 +293,35 @@ function Avatar({ name, size = 28 }) {
 
 function App() {
   const allCurrencies = useMemo(() => getAllCurrencies(), []);
+  const fileInputRef = useRef(null);
 
   const [user, setUser] = useState(null);
   const [trips, setTrips] = useState([]);
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [expenses, setExpenses] = useState([]);
 
-  // UI view state
+  const [bgConfig, setBgConfig] = useState(() => loadSavedBg("guest"));
+  const [showBgModal, setShowBgModal] = useState(false);
+  const [bgUrlInput, setBgUrlInput] = useState("");
+
   const [activeTab, setActiveTab] = useState("overview");
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
 
-  // Join trip state
   const [joinCodeInput, setJoinCodeInput] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get("join") || "").trim().toUpperCase();
   });
 
-  // Trip form state
   const [tripName, setTripName] = useState("");
   const [tripCurrency, setTripCurrency] = useState("INR");
   const [membersInput, setMembersInput] = useState("");
 
-  // Expense form state
   const [expTitle, setExpTitle] = useState("");
   const [expAmount, setExpAmount] = useState("");
   const [expPaidBy, setExpPaidBy] = useState("");
   const [expCategory, setExpCategory] = useState("Food");
   const [expSplitAmong, setExpSplitAmong] = useState([]);
 
-  // Trip Head controls state
   const [newMemberName, setNewMemberName] = useState("");
   const [editingExpenseId, setEditingExpenseId] = useState(null);
   const [editTitle, setEditTitle] = useState("");
@@ -246,16 +330,26 @@ function App() {
   const [editCategory, setEditCategory] = useState("Other");
   const [editSplitAmong, setEditSplitAmong] = useState([]);
 
-  // UPI Quick-Pay state
   const [showUpiEditor, setShowUpiEditor] = useState(false);
   const [upiDrafts, setUpiDrafts] = useState({});
 
-  // Toast state
   const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const notify = (message, type = "success") => {
     setToast({ message, type });
+  };
+
+  const updateBgConfig = (updater) => {
+    setBgConfig((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+      try {
+        localStorage.setItem(getBgStorageKey(user?.uid), JSON.stringify(next));
+      } catch {
+        notify("Image was too large to save permanently. Try a smaller photo.", "error");
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -267,6 +361,7 @@ function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      setBgConfig(loadSavedBg(currentUser?.uid));
       if (currentUser) {
         loadTrips(currentUser);
       } else {
@@ -278,7 +373,6 @@ function App() {
     return () => unsubscribe();
   }, []);
 
-  // Real-time sync for open trip & expenses
   useEffect(() => {
     if (!selectedTrip?.id) {
       setExpenses([]);
@@ -331,6 +425,65 @@ function App() {
       return valid.length > 0 ? valid : members;
     });
   }, [selectedTrip?.id, membersKey]);
+
+  const handleBgFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      notify("Please select an image file (JPG, PNG, or WebP).", "error");
+      return;
+    }
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      updateBgConfig({ type: "image", imageUrl: dataUrl });
+      notify("Custom wallpaper applied!");
+    } catch (err) {
+      notify(err.message || "Could not load image.", "error");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleApplyBgUrl = (e) => {
+    e.preventDefault();
+    const trimmed = bgUrlInput.trim();
+    if (!trimmed) return;
+    if (!/^https?:\/\//i.test(trimmed)) {
+      notify("Enter a valid image link starting with https://", "error");
+      return;
+    }
+    updateBgConfig({ type: "image", imageUrl: trimmed });
+    setBgUrlInput("");
+    notify("Background image applied!");
+  };
+
+  const handleResetBg = () => {
+    updateBgConfig(DEFAULT_BG);
+    setBgUrlInput("");
+    notify("Background reset to Pure Black.");
+  };
+
+  const bgLayerStyle = useMemo(() => {
+    if (bgConfig.type === "color") {
+      return { background: bgConfig.color || "#111318" };
+    }
+    if (bgConfig.type === "image" && bgConfig.imageUrl) {
+      return {
+        backgroundImage: `url("${bgConfig.imageUrl}")`,
+        filter: bgConfig.blur > 0 ? `blur(${bgConfig.blur}px)` : "none",
+        transform: bgConfig.blur > 0 ? "scale(1.04)" : "none"
+      };
+    }
+    const preset = BG_PRESETS.find((p) => p.id === bgConfig.presetId) || BG_PRESETS[0];
+    return { background: preset.css };
+  }, [bgConfig]);
+
+  const bgOverlayOpacity =
+    bgConfig.type === "image"
+      ? bgConfig.overlay
+      : bgConfig.type === "color"
+        ? bgConfig.overlay * 0.65
+        : 0;
 
   const handleLogin = async () => {
     try {
@@ -603,7 +756,6 @@ function App() {
     }
   };
 
-  // UPI Handlers
   const openUpiEditor = () => {
     setUpiDrafts(selectedTrip?.upiIds || {});
     setShowUpiEditor((prev) => !prev);
@@ -647,7 +799,6 @@ function App() {
     }
   };
 
-  // Trip Head Controls
   const isTripHead = Boolean(
     user &&
       selectedTrip &&
@@ -940,7 +1091,15 @@ function App() {
 
   return (
     <div className="sg-app">
-      {/* Top Navigation */}
+      <div className="sg-bg-layer" style={bgLayerStyle} />
+      <div
+        className="sg-bg-overlay"
+        style={{
+          backgroundColor:
+            bgOverlayOpacity > 0 ? `rgba(0, 0, 0, ${bgOverlayOpacity})` : "transparent"
+        }}
+      />
+
       <header className="sg-nav">
         <div className="sg-nav-inner">
           <button
@@ -964,38 +1123,48 @@ function App() {
             </span>
           </button>
 
-          {user && (
-            <div className="sg-nav-user">
-              <div className="sg-user-pill">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt=""
-                    className="sg-user-photo"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <Avatar name={user.displayName || user.email} size={26} />
-                )}
-                <span className="sg-user-name">
-                  {user.displayName || user.email}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="sg-btn sg-btn-ghost sg-btn-sm"
-              >
-                Sign out
-              </button>
-            </div>
-          )}
+          <div className="sg-nav-user">
+            <button
+              type="button"
+              onClick={() => setShowBgModal(true)}
+              className="sg-btn sg-btn-secondary sg-btn-sm"
+              title="Customize Background"
+            >
+              🎨 Background
+            </button>
+
+            {user && (
+              <>
+                <div className="sg-user-pill">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt=""
+                      className="sg-user-photo"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <Avatar name={user.displayName || user.email} size={26} />
+                  )}
+                  <span className="sg-user-name">
+                    {user.displayName || user.email}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="sg-btn sg-btn-ghost sg-btn-sm"
+                >
+                  Sign out
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
       <main className="sg-container">
         {!user ? (
-          /* Landing / Login Hero */
           <section className="sg-hero">
             <div className="sg-hero-badge">
               <span className="sg-pulse-dot" />
@@ -1024,10 +1193,8 @@ function App() {
             </button>
           </section>
         ) : !selectedTrip ? (
-          /* Dashboard View */
           <>
             <div className="sg-dash-grid">
-              {/* Join Trip Card */}
               <section className="sg-card" style={{ marginBottom: 0 }}>
                 <div className="sg-card-header" style={{ marginBottom: "0.6rem" }}>
                   <h3 className="sg-card-title">Join with Code</h3>
@@ -1058,7 +1225,6 @@ function App() {
                 </form>
               </section>
 
-              {/* Create Trip Card */}
               <section className="sg-card" style={{ marginBottom: 0 }}>
                 <div className="sg-card-header" style={{ marginBottom: "0.6rem" }}>
                   <h3 className="sg-card-title">Create a New Trip</h3>
@@ -1119,7 +1285,6 @@ function App() {
               </section>
             </div>
 
-            {/* Your Private Trips */}
             <section className="sg-card">
               <div className="sg-card-header">
                 <div>
@@ -1203,7 +1368,6 @@ function App() {
             </section>
           </>
         ) : (
-          /* Trip Workspace View */
           <>
             <div className="sg-trip-topbar">
               <button
@@ -1244,7 +1408,6 @@ function App() {
               </div>
             </div>
 
-            {/* Trip Hero Card */}
             <section className="sg-card sg-trip-hero">
               <div className="sg-trip-title-row">
                 <div>
@@ -1260,7 +1423,7 @@ function App() {
                   </h2>
                   <p className="sg-muted" style={{ marginTop: "6px" }}>
                     Trip Head:{" "}
-                    <strong style={{ color: "#e2e8f0" }}>
+                    <strong style={{ color: "#e5e7eb" }}>
                       {selectedTrip.tripHeadName}
                     </strong>
                     {isTripHead && (
@@ -1272,7 +1435,6 @@ function App() {
                 </div>
               </div>
 
-              {/* KPI Cards */}
               <div className="sg-kpi-grid">
                 <div className="sg-kpi">
                   <div className="sg-kpi-label">Total Spent</div>
@@ -1292,7 +1454,6 @@ function App() {
                 </div>
               </div>
 
-              {/* Join Code Bar */}
               {selectedTrip.joinCode && (
                 <div className="sg-join-bar">
                   <div>
@@ -1322,7 +1483,7 @@ function App() {
             {isLocked && (
               <div className="sg-locked-banner">
                 <strong style={{ color: "#fde68a" }}>🔒 This trip is locked</strong>
-                <p className="sg-muted" style={{ marginTop: "4px", color: "#e2e8f0" }}>
+                <p className="sg-muted" style={{ marginTop: "4px", color: "#e5e7eb" }}>
                   Expenses and members are frozen.{" "}
                   {isTripHead
                     ? "Click Unlock Trip above whenever you want to make edits."
@@ -1331,7 +1492,6 @@ function App() {
               </div>
             )}
 
-            {/* Sub-Navigation Tabs */}
             <nav className="sg-tabs" aria-label="Trip sections">
               <button
                 type="button"
@@ -1356,7 +1516,6 @@ function App() {
               </button>
             </nav>
 
-            {/* TAB 1: Overview & Settle */}
             {activeTab === "overview" && (
               <>
                 <section className="sg-card">
@@ -1395,11 +1554,10 @@ function App() {
                     </div>
                   </div>
 
-                  {/* UPI Editor */}
                   {isInrTrip && showUpiEditor && (
                     <form onSubmit={handleSaveUpiIds} className="sg-upi-panel">
                       <p className="sg-muted" style={{ marginBottom: "0.9rem" }}>
-                        Save UPI IDs (e.g. <code style={{ color: "#e2e8f0" }}>name@okaxis</code>) to
+                        Save UPI IDs (e.g. <code style={{ color: "#e5e7eb" }}>name@okaxis</code>) to
                         enable one-tap <strong>Pay via UPI</strong> buttons.
                       </p>
                       <div className="sg-form-row">
@@ -1476,7 +1634,7 @@ function App() {
                             <div>
                               <div style={{ fontSize: "0.94rem" }}>
                                 <strong>{s.from}</strong>{" "}
-                                <span style={{ color: "#64748b" }}>→</span>{" "}
+                                <span style={{ color: "#6b7280" }}>→</span>{" "}
                                 <strong>{s.to}</strong>
                               </div>
                               <div className="sg-money accent">
@@ -1530,7 +1688,6 @@ function App() {
                     )}
                 </section>
 
-                {/* Spending by Category */}
                 {categoryBreakdown.length > 0 && (
                   <section className="sg-card">
                     <div className="sg-card-header">
@@ -1551,7 +1708,7 @@ function App() {
                             </span>
                             <span style={{ fontVariantNumeric: "tabular-nums" }}>
                               <strong>{formatMoney(cat.amount, activeCurrency)}</strong>{" "}
-                              <span style={{ color: "#94a3b8" }}>({pct}%)</span>
+                              <span style={{ color: "#9ca3af" }}>({pct}%)</span>
                             </span>
                           </div>
                           <div className="sg-bar-track">
@@ -1568,7 +1725,6 @@ function App() {
               </>
             )}
 
-            {/* TAB 2: Expense History */}
             {activeTab === "expenses" && (
               <section className="sg-card">
                 <div className="sg-card-header">
@@ -1726,8 +1882,8 @@ function App() {
                               fontSize: "1.1rem",
                               background: exp.isSettlement
                                 ? "rgba(16, 185, 129, 0.16)"
-                                : "rgba(30, 41, 59, 0.85)",
-                              border: "1px solid rgba(148, 163, 184, 0.16)",
+                                : "rgba(255, 255, 255, 0.06)",
+                              border: "1px solid rgba(255, 255, 255, 0.12)",
                               flexShrink: 0
                             }}
                           >
@@ -1743,7 +1899,7 @@ function App() {
                               )}
                             </div>
                             <div className="sg-muted" style={{ fontSize: "0.8rem", marginTop: "2px" }}>
-                              Paid by <strong style={{ color: "#cbd5e1" }}>{exp.paidBy}</strong>
+                              Paid by <strong style={{ color: "#e5e7eb" }}>{exp.paidBy}</strong>
                               {!exp.isSettlement && (
                                 <span>
                                   {" "}
@@ -1790,7 +1946,6 @@ function App() {
               </section>
             )}
 
-            {/* TAB 3: Members */}
             {activeTab === "members" && (
               <section className="sg-card">
                 <div className="sg-card-header">
@@ -1857,7 +2012,195 @@ function App() {
         )}
       </main>
 
-      {/* Add Expense Modal */}
+      {showBgModal && (
+        <div
+          className="sg-modal-backdrop live-preview"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowBgModal(false);
+          }}
+        >
+          <div className="sg-modal">
+            <div className="sg-card-header">
+              <div>
+                <h3 className="sg-card-title" style={{ fontSize: "1.15rem" }}>
+                  🎨 Customize Background
+                </h3>
+                <p className="sg-muted" style={{ marginTop: "2px", fontSize: "0.8rem" }}>
+                  Saved automatically for your account on this device.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBgModal(false)}
+                className="sg-btn sg-btn-ghost sg-btn-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <label className="sg-label">Themes</label>
+            <div className="sg-preset-grid">
+              {BG_PRESETS.map((preset) => {
+                const isActive =
+                  bgConfig.type === "preset" && bgConfig.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      updateBgConfig({ type: "preset", presetId: preset.id })
+                    }
+                    className={`sg-preset-btn ${isActive ? "active" : ""}`}
+                  >
+                    <span
+                      className="sg-preset-preview"
+                      style={{ background: preset.css }}
+                    />
+                    <span>{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="sg-label">Custom Solid Color</label>
+            <div className="sg-color-row">
+              <input
+                type="color"
+                value={bgConfig.color || "#111318"}
+                onChange={(e) =>
+                  updateBgConfig({ type: "color", color: e.target.value })
+                }
+                className="sg-color-picker"
+                aria-label="Pick a custom background color"
+              />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                  {bgConfig.type === "color"
+                    ? `Active: ${bgConfig.color.toUpperCase()}`
+                    : "Pick any color"}
+                </div>
+                <div className="sg-muted" style={{ fontSize: "0.75rem" }}>
+                  Tap the swatch to choose a custom shade
+                </div>
+              </div>
+              {bgConfig.type !== "color" && (
+                <button
+                  type="button"
+                  onClick={() => updateBgConfig({ type: "color" })}
+                  className="sg-btn sg-btn-secondary sg-btn-sm"
+                >
+                  Apply
+                </button>
+              )}
+            </div>
+
+            <label className="sg-label">Custom Wallpaper / Photo</label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleBgFileUpload}
+              style={{ display: "none" }}
+            />
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="sg-btn sg-btn-primary sg-btn-sm"
+              >
+                📷 Upload Photo from Device
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleApplyBgUrl}
+              style={{ display: "flex", gap: "8px", alignItems: "center" }}
+            >
+              <input
+                type="url"
+                placeholder="Or paste an image URL (https://...)"
+                value={bgUrlInput}
+                onChange={(e) => setBgUrlInput(e.target.value)}
+                className="sg-input"
+                style={{ flex: 1 }}
+              />
+              <button
+                type="submit"
+                disabled={!bgUrlInput.trim()}
+                className="sg-btn sg-btn-secondary sg-btn-sm"
+              >
+                Use Link
+              </button>
+            </form>
+
+            {(bgConfig.type === "image" || bgConfig.type === "color") && (
+              <div className="sg-slider-box">
+                <div className="sg-slider-head">
+                  <span>Darken Background (for readability)</span>
+                  <strong>{Math.round(bgConfig.overlay * 100)}%</strong>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.85"
+                  step="0.05"
+                  value={bgConfig.overlay}
+                  onChange={(e) =>
+                    updateBgConfig({ overlay: parseFloat(e.target.value) })
+                  }
+                  className="sg-range"
+                />
+
+                {bgConfig.type === "image" && (
+                  <div style={{ marginTop: "0.75rem" }}>
+                    <div className="sg-slider-head">
+                      <span>Background Blur</span>
+                      <strong>{bgConfig.blur}px</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="14"
+                      step="1"
+                      value={bgConfig.blur}
+                      onChange={(e) =>
+                        updateBgConfig({ blur: parseInt(e.target.value, 10) })
+                      }
+                      className="sg-range"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "8px",
+                marginTop: "1.25rem"
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleResetBg}
+                className="sg-btn sg-btn-ghost sg-btn-sm"
+              >
+                Reset to Default
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBgModal(false)}
+                className="sg-btn sg-btn-primary sg-btn-sm"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showAddExpenseModal && selectedTrip && !isLocked && (
         <div
           className="sg-modal-backdrop"
@@ -2022,7 +2365,6 @@ function App() {
         </div>
       )}
 
-      {/* Floating Toast Notification */}
       {toast && (
         <div className={`sg-toast ${toast.type === "error" ? "error" : ""}`}>
           <span>{toast.message}</span>
