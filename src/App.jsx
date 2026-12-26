@@ -36,6 +36,15 @@ function escapeCsv(value) {
   return str;
 }
 
+// Builds a standard UPI deep link for INR settlements
+function buildUpiLink(upiId, payeeName, amount, note) {
+  const pa = encodeURIComponent(upiId.trim());
+  const pn = encodeURIComponent(payeeName.trim());
+  const am = Number(amount || 0).toFixed(2);
+  const tn = encodeURIComponent(note.trim().slice(0, 50));
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
 // Generates a 6-character uppercase join code (avoids confusing 0/O and 1/I)
 function generateJoinCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -172,6 +181,10 @@ function App() {
   const [editPaidBy, setEditPaidBy] = useState("");
   const [editCategory, setEditCategory] = useState("Other");
   const [editSplitAmong, setEditSplitAmong] = useState([]);
+
+  // UPI Quick-Pay state (for INR trips)
+  const [showUpiEditor, setShowUpiEditor] = useState(false);
+  const [upiDrafts, setUpiDrafts] = useState({});
 
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
@@ -317,6 +330,8 @@ function App() {
     setExpSplitAmong(tripToOpen.members || []);
     setExpCategory("Food");
     setEditingExpenseId(null);
+    setShowUpiEditor(false);
+    setUpiDrafts(tripToOpen.upiIds || {});
     setNewMemberName("");
     setStatus("");
   };
@@ -345,6 +360,7 @@ function App() {
         memberUids: [user.uid],
         memberEmails: [user.email],
         members: allMembers,
+        upiIds: {},
         joinCode,
         isLocked: false,
         createdAt: new Date().toISOString()
@@ -511,6 +527,51 @@ function App() {
       );
     } catch (err) {
       setStatus("Error settling up: " + err.message);
+    }
+  };
+
+  // --- UPI Quick-Pay Handlers ---
+
+  const openUpiEditor = () => {
+    setUpiDrafts(selectedTrip?.upiIds || {});
+    setShowUpiEditor((prev) => !prev);
+  };
+
+  const handleSaveUpiIds = async (e) => {
+    e.preventDefault();
+    if (!selectedTrip) return;
+
+    const cleaned = {};
+    for (const member of selectedTrip.members || []) {
+      const val = (upiDrafts[member] || "").trim();
+      if (!val) continue;
+      if (!val.includes("@") || /\s/.test(val)) {
+        setStatus(`Invalid UPI ID for ${member} ("${val}"). Format should be like name@upi.`);
+        return;
+      }
+      cleaned[member] = val;
+    }
+
+    setLoading(true);
+    try {
+      await updateDoc(doc(db, "trips", selectedTrip.id), {
+        upiIds: cleaned
+      });
+      setShowUpiEditor(false);
+      setStatus("UPI IDs saved! Quick-Pay buttons are now active.");
+    } catch (err) {
+      setStatus("Error saving UPI IDs: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyUpi = async (member, upiId) => {
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setStatus(`Copied ${member}'s UPI ID (${upiId})!`);
+    } catch {
+      setStatus(`${member}'s UPI ID: ${upiId}`);
     }
   };
 
@@ -693,6 +754,8 @@ function App() {
   };
 
   const activeCurrency = selectedTrip?.currency || "INR";
+  const isInrTrip = activeCurrency === "INR";
+  const savedUpiIds = selectedTrip?.upiIds || {};
 
   const { settlements } = selectedTrip
     ? simplifyDebts(selectedTrip.members || [], expenses)
@@ -740,8 +803,10 @@ function App() {
       lines.push("✅ Everyone is settled up!");
     } else {
       settlements.forEach((s) => {
+        const upiSuffix =
+          isInrTrip && savedUpiIds[s.to] ? ` (UPI: ${savedUpiIds[s.to]})` : "";
         lines.push(
-          `• ${s.from} → ${s.to}: *${formatMoney(s.amount, activeCurrency)}*`
+          `• ${s.from} → ${s.to}: *${formatMoney(s.amount, activeCurrency)}*${upiSuffix}`
         );
       });
     }
@@ -827,6 +892,18 @@ function App() {
       borderRadius: "8px",
       padding: "10px 18px",
       fontWeight: "600",
+      cursor: "pointer"
+    },
+    buttonUpi: {
+      display: "inline-block",
+      backgroundColor: "#10b981",
+      color: "#0f172a",
+      border: "none",
+      borderRadius: "6px",
+      padding: "7px 12px",
+      fontSize: "0.82rem",
+      fontWeight: "700",
+      textDecoration: "none",
       cursor: "pointer"
     },
     buttonSecondary: {
@@ -934,6 +1011,13 @@ function App() {
       padding: "10px 12px",
       marginTop: "12px",
       marginBottom: "12px"
+    },
+    upiPanel: {
+      backgroundColor: "#0f172a",
+      border: "1px solid #334155",
+      borderRadius: "8px",
+      padding: "1rem",
+      marginBottom: "1rem"
     },
     memberChip: {
       display: "inline-flex",
@@ -1194,6 +1278,7 @@ function App() {
                 onClick={() => {
                   setSelectedTrip(null);
                   setEditingExpenseId(null);
+                  setShowUpiEditor(false);
                   setStatus("");
                   loadTrips(user);
                 }}
@@ -1556,7 +1641,7 @@ function App() {
               </div>
             )}
 
-            {/* Simplified Settlements + Share/Export Actions */}
+            {/* Simplified Settlements + UPI Quick-Pay + Share/Export Actions */}
             <div style={styles.card}>
               <div
                 style={{
@@ -1570,6 +1655,15 @@ function App() {
               >
                 <h3 style={{ margin: 0 }}>Simplified Settlements</h3>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {isInrTrip && (
+                    <button
+                      type="button"
+                      onClick={openUpiEditor}
+                      style={styles.buttonSmall}
+                    >
+                      {showUpiEditor ? "Close UPI IDs" : "UPI IDs"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleCopyWhatsAppSummary}
@@ -1588,29 +1682,122 @@ function App() {
                 </div>
               </div>
 
+              {/* Collapsible UPI IDs Editor (INR only) */}
+              {isInrTrip && showUpiEditor && (
+                <form onSubmit={handleSaveUpiIds} style={styles.upiPanel}>
+                  <p style={{ margin: "0 0 10px", fontSize: "0.85rem", color: "#94a3b8" }}>
+                    Add UPI IDs (e.g., <code style={{ color: "#cbd5e1" }}>name@okaxis</code> or{" "}
+                    <code style={{ color: "#cbd5e1" }}>number@ybl</code>) to enable one-tap{" "}
+                    <strong>Pay via UPI</strong> buttons below.
+                  </p>
+                  {selectedTrip.members?.map((member) => (
+                    <label
+                      key={member}
+                      style={{
+                        display: "block",
+                        fontSize: "0.85rem",
+                        color: "#cbd5e1"
+                      }}
+                    >
+                      {member}
+                      <input
+                        type="text"
+                        placeholder={`UPI ID for ${member} (optional)`}
+                        value={upiDrafts[member] || ""}
+                        onChange={(e) =>
+                          setUpiDrafts((prev) => ({
+                            ...prev,
+                            [member]: e.target.value
+                          }))
+                        }
+                        style={{ ...styles.input, marginBottom: "10px" }}
+                      />
+                    </label>
+                  ))}
+                  <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      style={styles.buttonPrimary}
+                    >
+                      {loading ? "Saving..." : "Save UPI IDs"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowUpiEditor(false)}
+                      style={styles.buttonSecondary}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {settlements.length === 0 ? (
                 <p style={{ color: "#34d399", marginBottom: 0 }}>
                   Everyone is settled up!
                 </p>
               ) : (
-                settlements.map((s, idx) => (
-                  <div key={idx} style={styles.rowItem}>
-                    <span>
-                      <strong>{s.from}</strong> owes <strong>{s.to}</strong>{" "}
-                      <span style={{ color: "#34d399", fontWeight: "600" }}>
-                        {formatMoney(s.amount, activeCurrency)}
-                      </span>
-                    </span>
-                    {!isLocked && (
-                      <button
-                        onClick={() => handleSettleUp(s)}
-                        style={styles.buttonSecondary}
-                      >
-                        Mark Settled
-                      </button>
-                    )}
-                  </div>
-                ))
+                settlements.map((s, idx) => {
+                  const payeeUpi = isInrTrip ? savedUpiIds[s.to] : "";
+                  const upiUrl = payeeUpi
+                    ? buildUpiLink(
+                        payeeUpi,
+                        s.to,
+                        s.amount,
+                        `SettleGraph: ${selectedTrip.name}`
+                      )
+                    : "";
+
+                  return (
+                    <div key={idx} style={styles.rowItem}>
+                      <div>
+                        <span>
+                          <strong>{s.from}</strong> owes <strong>{s.to}</strong>{" "}
+                          <span style={{ color: "#34d399", fontWeight: "600" }}>
+                            {formatMoney(s.amount, activeCurrency)}
+                          </span>
+                        </span>
+                        {payeeUpi && (
+                          <div style={{ fontSize: "0.78rem", color: "#94a3b8", marginTop: "3px" }}>
+                            UPI: {payeeUpi}
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                        {payeeUpi && (
+                          <>
+                            <a href={upiUrl} style={styles.buttonUpi}>
+                              Pay via UPI
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUpi(s.to, payeeUpi)}
+                              style={styles.buttonSmall}
+                            >
+                              Copy UPI
+                            </button>
+                          </>
+                        )}
+                        {!isLocked && (
+                          <button
+                            onClick={() => handleSettleUp(s)}
+                            style={styles.buttonSecondary}
+                          >
+                            Mark Settled
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {isInrTrip && settlements.length > 0 && !showUpiEditor && Object.keys(savedUpiIds).length === 0 && (
+                <p style={{ margin: "10px 0 0", fontSize: "0.8rem", color: "#94a3b8" }}>
+                  Tip: Click <strong>UPI IDs</strong> above to enable one-tap UPI payments.
+                </p>
               )}
             </div>
 
